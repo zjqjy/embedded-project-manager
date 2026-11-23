@@ -92,6 +92,31 @@ def frontmatter(status: str, source: str, tags: list[str], created: str, extra: 
     return "\n".join(lines) + "\n"
 
 
+def _norm_title(s: str) -> str:
+    """标题规范化键：去空白/标点（含被 safe_name 删掉的 /\\ 等），比纯文本相等宽容。"""
+    return re.sub(r"[\s《》（）()：:、，,./\\\-—]+", "", s).lower()
+
+
+def resolve_related(vault: Path, titles: list[str] | None) -> str:
+    """related 标题 → 实际卡 stem 的 [[]] 双链；解析不到降级为纯文本（不产假链接）。
+
+    坑（2026-11-23 周检）：文件名经 safe_name 删字符/截断后 stem ≠ 卡标题，
+    related 直接用标题产链必断；书名号《》Obsidian 也不解析。先解析再产链。
+    """
+    if not titles:
+        return "<!-- 暂无相关笔记 -->"
+    idx: dict[str, str] = {}
+    for p in card_files(vault):
+        t, _ = read_card(p)
+        idx[_norm_title(t)] = p.stem
+        idx.setdefault(_norm_title(p.stem), p.stem)
+    lines = []
+    for t in titles[:4]:
+        stem = idx.get(_norm_title(t))
+        lines.append(f"- [[{stem}]]" if stem else f"- {t}（同名卡未找到，待周检补链）")
+    return "\n".join(lines)
+
+
 def write_card(vault: Path, title: str, body: str, tags: list[str], status: str, source: str,
                extra: dict | None = None, related: list[str] | None = None) -> Path:
     d = vault / CAPTURE_DIR
@@ -104,8 +129,7 @@ def write_card(vault: Path, title: str, body: str, tags: list[str], status: str,
     while p.exists():
         p = d / f"{stem}-{n}.md"
         n += 1
-    rel = (related or [])[:4]
-    rel_s = "\n".join(f"- 《{t}》" for t in rel) if rel else "<!-- 暂无相关笔记 -->"
+    rel_s = resolve_related(vault, related)
     content = (
         frontmatter(status, source, tags, created, extra)
         + f"\n# {title}\n\n{body.strip()}\n\n## 相关\n\n{rel_s}\n"
