@@ -43,14 +43,20 @@ def test_title_summary_headings(vault: Path):
 
 def test_status_precedence(vault: Path):
     cfg = config.load(vault)
-    frozen = card_at(vault, "08_快捕/a.md", TEXT)
-    assert card.canonical_status(frozen.meta, frozen.rel, cfg) == "历史"          # 在冻结区
+    old_capture = card_at(vault, "08_快捕/a.md", TEXT)
+    assert card.canonical_status(old_capture.meta, old_capture.rel, cfg) == "候选"   # 旧快捕卡：还在用，按候选
     explicit = card_at(vault, "08_快捕/b.md", TEXT.replace("status: 快捕", "status: 生效中"))
     assert card.canonical_status(explicit.meta, explicit.rel, cfg) == "生效中"     # 自己写了新状态，优先
+    archived = card_at(vault, "08_快捕/e.md", TEXT.replace("status: 快捕", "status: 历史"))
+    assert card.canonical_status(archived.meta, archived.rel, cfg) == "历史"       # 明确归档过才是历史
     legacy = card_at(vault, "30_方法论/c.md", TEXT.replace("status: 快捕", "status: 沉淀"))
     assert card.canonical_status(legacy.meta, legacy.rel, cfg) == "生效中"        # 旧状态映射
     blank = card_at(vault, "30_方法论/d.md", "---\ntype: 资料\n---\n# 无状态\n")
     assert card.canonical_status(blank.meta, blank.rel, cfg) == "候选"            # 没写状态
+    # 目录不决定状态：同一张卡放在哪里都一样
+    elsewhere = card_at(vault, "30_方法论/same.md", TEXT)
+    assert card.canonical_status(elsewhere.meta, elsewhere.rel, cfg) == "候选"
+    assert card.canonical_status({}, "08_快捕/x.md", cfg) == card.canonical_status({}, "30_方法论/x.md", cfg)
     assert not card.is_managed(blank.meta) and not card.is_managed(legacy.meta)
     assert card.is_managed({"kind": "事实", "domain": "运维"})
 

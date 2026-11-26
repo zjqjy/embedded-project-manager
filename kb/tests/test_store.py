@@ -117,10 +117,10 @@ def test_update_can_replace_the_body(store: Store, vault: Path):
     assert "全新的正文。" in text and "旧正文。" not in text and text.count("# ") == 1
 
 
-def test_history_cards_must_be_rewritten_not_updated(store: Store, vault: Path):
-    put(vault, "08_快捕/2026-10-31_old.md", f"---\ntype: 快捕\nstatus: 快捕\n---\n# {LONG_TITLE}\n\n旧卡内容。\n")
+def test_archived_cards_must_be_rewritten_not_updated(store: Store, vault: Path):
+    put(vault, "08_快捕/2026-10-31_old.md", f"---\ntype: 快捕\nstatus: 历史\n---\n# {LONG_TITLE}\n\n旧卡内容。\n")
     OLD = "2026-10-31_old.md"
-    assert status_of(store, OLD) == "历史"
+    assert status_of(store, OLD) == "历史"  # 明确归档过的才是历史
     with pytest.raises(Invalid, match="--supersede"):
         store.update(OLD, draft())
     before = commit_count(vault)
@@ -132,6 +132,20 @@ def test_history_cards_must_be_rewritten_not_updated(store: Store, vault: Path):
     # 值里有方括号，前言模块会给它加引号
     assert "status: 历史\n" in old and 'superseded_by: "[[2026-11-26_合盖后远程白屏]]"\n' in old and "旧卡内容。" in old
     assert git(vault, "log", "-1", "--format=%s").startswith("把「")
+
+
+def test_old_capture_cards_are_candidates_and_can_be_updated(store: Store, vault: Path):
+    # 旧快捕卡里很多是还在用的知识，按候选对待：默认能搜到，也能直接补充内容
+    put(vault, "08_快捕/2026-10-31_old.md", f"---\ntype: 快捕\nstatus: 快捕\n---\n# {LONG_TITLE}\n\n旧卡内容。\n")
+    OLD = "2026-10-31_old.md"
+    assert status_of(store, OLD) == "候选"
+    result = store.update(OLD, Draft(body="补充的新结论。", kind="事实", domain="运维"))
+    text = (vault / "08_快捕/2026-10-31_old.md").read_text(encoding="utf-8")
+    assert "status: 候选\n" in text and "## 补充（2026-11-26）" in text and "旧卡内容。" in text
+    assert result.commit
+    # 重写它之后，它才成为历史
+    store.supersede(OLD, draft())
+    assert status_of(store, OLD) == "历史"
 
 
 def test_proposals_wait_in_the_inbox_then_are_accepted_in_one_commit(store: Store, vault: Path):

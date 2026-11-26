@@ -25,21 +25,25 @@ STATES = ("提议", "候选", "生效中", "存疑", "历史")
 CARD_STATES = ("候选", "生效中", "存疑", "历史")
 DEFAULT_KINDS = ("事实", "做法", "案例", "参考")
 DEFAULT_CARDS_DIR = "09_知识卡"
+# 旧卡的存放处。程序不往这里写新卡；但位于这里不决定卡的状态（见 DEFAULT_LEGACY_STATUS）。
 DEFAULT_HISTORY_DIRS = ("08_快捕",)
 # 旧卡的状态值 → 新状态。只读映射，不改旧文件。
-# 「沉淀 / 成熟 / 已反哺」是人工整理过的长文，按生效中对待；「在学」还没定型，按候选。
+# 「沉淀 / 成熟 / 已反哺」是人工整理过的长文，按生效中对待。
+# 「快捕 / 待确认」按候选对待：S23-C 评测发现这些卡里很多是还在用的答案，一刀切成历史会把它们埋掉，
+# 让检索拿别的卡答非所问。按候选对待则默认能搜到，并标明「尚未转正」，被验证有效后再转正。
+# 只有明确归档过的才算历史。
 DEFAULT_LEGACY_STATUS = {
     "沉淀": "生效中",
     "成熟": "生效中",
     "已反哺": "生效中",
     "在学": "候选",
-    "快捕": "历史",
-    "待确认": "历史",
+    "快捕": "候选",
+    "待确认": "候选",
     "已归档": "历史",
 }
 TITLE_MAX_CJK = 25
 
-_KNOWN_KEYS = {"cards_dir", "history_dirs", "index_dirs", "kinds", "legacy_status", "title_max_cjk", "sensitive"}
+_KNOWN_KEYS = {"cards_dir", "history_dirs", "index_dirs", "kinds", "legacy_status", "title_max_cjk", "sensitive", "semantic"}
 
 
 class ConfigError(Exception):
@@ -74,6 +78,9 @@ class Config:
     legacy_status: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_LEGACY_STATUS))
     title_max_cjk: int = TITLE_MAX_CJK
     sensitive_extra: tuple[str, ...] = ()
+    # 语义检索（本地中文嵌入模型做第二路召回）。默认关闭：S23-A 实测它在现有的卡上没有带来提升，
+    # 还要多一个一百多兆的模型。接口留着，等库大了或确实搜不准时再接上。
+    semantic: bool = False
     initialized: bool = False
     warnings: tuple[str, ...] = ()
 
@@ -127,6 +134,9 @@ def load(vault: Path) -> Config:
         legacy[str(key)] = str(value)
     kinds = tuple(str(k) for k in raw.get("kinds", DEFAULT_KINDS))
     extra = tuple(str(p) for p in (raw.get("sensitive") or {}).get("extra_patterns", []))
+    semantic = raw.get("semantic", False)
+    if not isinstance(semantic, bool):
+        raise ConfigError(f"配置里的 semantic 要写成 true 或 false，现在是 {semantic!r}")
     return Config(
         vault=vault,
         cards_dir=_norm_dir(raw.get("cards_dir", DEFAULT_CARDS_DIR), "cards_dir"),
@@ -136,6 +146,7 @@ def load(vault: Path) -> Config:
         legacy_status=legacy,
         title_max_cjk=int(raw.get("title_max_cjk", TITLE_MAX_CJK)),
         sensitive_extra=extra,
+        semantic=semantic,
         initialized=True,
         warnings=tuple(f"配置里有不认识的键，已忽略: {k}" for k in unknown),
     )
@@ -189,7 +200,7 @@ def render_toml(cards_dir: str, history_dirs, index_dirs) -> str:
         "# 新卡片统一落在这里。分类靠卡片属性（kind / domain / status），不靠目录。",
         f"cards_dir = {_toml_str(cards_dir)}",
         "",
-        "# 冻结区：这些目录里的旧卡按「历史」对待，程序不改它们的文件。",
+        "# 旧卡的存放处：程序不往这里写新卡。位于这里不决定卡的状态，状态看卡片自己写的和下面的映射。",
         f"history_dirs = {_toml_list(history_dirs)}",
         "",
         "# 参与查重与检索的目录（vault 内的相对路径）。日记、目标这类不想被检索的目录不要加进来。",

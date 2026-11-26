@@ -18,6 +18,8 @@ from . import config, gitutil
 from .checks import Report, format_reports, summarize
 from .config import DEFAULT_CARDS_DIR
 from .gitutil import GitError
+from .search import Search, chunks_of
+from .signals import Signals
 from .store import Blocked, Draft, Flags, Invalid, Store
 
 _OK, _USAGE, _BLOCKED = 0, 1, 2
@@ -48,7 +50,7 @@ def _blocked(args, exc: Blocked) -> int:
 def _add_draft_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("title", nargs="?", help="标题：只写对象，结论放进正文第一行")
     parser.add_argument("body", nargs="?", help="正文，不含标题行")
-    parser.add_argument("--in", dest="infile", metavar="FILE", help="UTF-8 的 JSON 文件：title body kind domain tags source origin applies_when sensitive related")
+    parser.add_argument("--in", dest="infile", metavar="FILE", help="UTF-8 的 JSON 文件：title body kind domain tags source origin applies_when overview sensitive related")
     parser.add_argument("--body-file", metavar="FILE", help="正文读自这个 UTF-8 文件；- 表示标准输入")
     parser.add_argument("--kind", help="知识性质：事实 / 做法 / 案例 / 参考")
     parser.add_argument("--domain", help="领域")
@@ -56,6 +58,7 @@ def _add_draft_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--source", help="来源")
     parser.add_argument("--origin", help="出处，key=value,key=value（如 project=xx,step=S23）")
     parser.add_argument("--applies-when", dest="applies_when", help="做法卡的适用条件")
+    parser.add_argument("--overview", action="store_true", help="这是一张主题总览：概括本领域（--domain）的一批卡。一个领域只能有一张")
     parser.add_argument("--related", help="相关的卡，逗号分隔（文件名或标题）")
     parser.add_argument("--sensitive", action="store_true", help="确认含敏感内容：卡片会标 sensitive: true，不送云端")
     parser.add_argument("--update", metavar="CARD", help="更新这张已有的卡（默认追加一段），不新建")
@@ -101,9 +104,18 @@ def _draft_from_args(args) -> Draft:
         source=args.source or data.get("source") or "人工",
         origin=_key_values(args.origin) if args.origin is not None else dict(data.get("origin") or {}),
         applies_when=args.applies_when or data.get("applies_when"),
+        # 总览：--overview 或 JSON 的 overview。写真表示「概括我自己的领域」，写领域名也行。
+        overview_for=_overview_of(args, data, args.domain or data.get("domain")),
         sensitive=bool(args.sensitive or data.get("sensitive")),
         related=_split(args.related) if args.related is not None else [str(r) for r in data.get("related") or []],
     )
+
+
+def _overview_of(args, data, domain) -> str | None:
+    flag = bool(getattr(args, "overview", False)) or data.get("overview")
+    if not flag:
+        return None
+    return str(flag) if isinstance(flag, str) and flag.strip() else (str(domain) if domain else "")
 
 
 def _flags_from_args(args) -> Flags:
@@ -144,7 +156,7 @@ def cmd_init(args) -> int:
         f"已在 {cfg.vault} 初始化{how}",
         f"  配置文件：{cfg.config_path}",
         f"  卡片目录：{cfg.cards_dir}",
-        f"  冻结区：{'、'.join(cfg.history_dirs) or '无'}",
+        f"  旧卡存放处：{'、'.join(cfg.history_dirs) or '无'}",
         f"  检索范围：{'、'.join(cfg.search_dirs())}",
         "日记、目标这类不想被检索的目录，默认不在检索范围里；要加就编辑配置文件的 index_dirs。",
     ]), {"vault": str(cfg.vault), "config": str(cfg.config_path), "commit": commit})
@@ -259,6 +271,83 @@ def _transition_cmd(action):
     return run
 
 
+def _open_search(args):
+    store, _ = _open_store(args)
+    return store, Search(store, signals=Signals(store.cfg))
+
+
+def cmd_search(args) -> int:
+    _, search = _open_search(args)
+    result = search.search(args.query, domain=args.domain, kind=args.kind, limit=args.limit,
+                           variants=_split(args.variants), include_history=bool(args.all))
+    asked = search.signals.asked_count(args.query)
+    data = {"query": args.query, "layer": result.layer, "widened_to": result.widened_to, "more": result.more,
+            "hits": [h.as_dict() for h in result.hits], "nearby": [h.as_dict() for h in result.nearby],
+            "asked_before": asked, "open_gaps": len(search.signals.gaps(999))}
+    if result.found:
+        lines = _hit_lines(result.hits)
+        if result.widened_to:
+            lines.insert(0, f"生效中和候选里没有，以下来自{result.widened_to}（是被搁置的卡）：")
+        if result.more:
+            lines.append(f"另有 {result.more} 张相关的卡没列出，要看请加 --limit。")
+        text = "\n".join(lines)
+    elif result.nearby:
+        lines = [f"库里没有找到「{args.query}」。下面是最接近的几条，相近，但不是答案："]
+        lines += _hit_lines(result.nearby)
+        text = "\n".join(lines)
+    else:
+        text = f"库里没有找到「{args.query}」，也没有相近的卡。"
+    if not result.found:
+        text += "\n换个说法再试一次（--variants 加同义词或英文术语），或者把答案记进来（kb note）。已记下这个缺口。"
+    if asked > 1:
+        text += f"\n提示：这个问题问过 {asked} 次了，前面的结果可能一直没解决它。"
+    _emit(args, text, data)
+    return _OK
+
+
+def _hit_lines(hits) -> list[str]:
+    lines = []
+    for number, hit in enumerate(hits, 1):
+        status = f"{hit.status} · 总览" if hit.card.meta.get("overview_for") else hit.status
+        facts = " · ".join(str(x) for x in (status, hit.card.meta.get("kind"), hit.card.meta.get("domain")) if x)
+        note = "" if hit.exact else "（相近，不是答案）"
+        lines.append(f"{number}. {hit.card.title}  [{facts}]{note}")
+        where = f"「{hit.chunk.heading}」" if hit.chunk.heading else "开头"
+        lines.append(f"   {where}：" + hit.chunk.text.replace("\n", "\n   "))
+        if hit.status == "候选":
+            lines[-1] += "\n   （尚未转正：内容可以用，但还没被验证过）"
+    return lines
+
+
+def cmd_read(args) -> int:
+    store, _ = _open_store(args)
+    card = store.resolve(args.card)
+    chunks = chunks_of(card)
+    if args.full and args.section:
+        raise Invalid("--full 和 --section 只能用一个")
+    if args.full:
+        print(card.render())
+        return _OK
+    if args.section:
+        wanted = args.section.strip().lower()
+        chosen = next((c for c in chunks if c.heading.lower() == wanted), None) or \
+            next((c for c in chunks if wanted in c.heading.lower()), None)
+        if chosen is None:
+            names = "、".join(c.heading for c in chunks if c.heading) or "（没有小节）"
+            raise Invalid(f"「{card.title}」没有叫「{args.section}」的小节。它有：{names}")
+    else:
+        chosen = chunks[0]
+    status = store.status_of(card)
+    facts = " · ".join(str(x) for x in (status, card.meta.get("kind"), card.meta.get("domain")) if x)
+    head = f"# {card.title}  [{facts}]"
+    others = "、".join(c.heading for c in chunks[1:] if c.heading)
+    # 切出来的块从小节标题那一行开始，原文照打即可。
+    print(head + "\n\n" + chosen.text.rstrip())
+    if others:
+        print(f"\n（其他小节：{others}。看某一节用 --section，看整张卡用 --full）")
+    return _OK
+
+
 def cmd_check(args) -> int:
     store, _ = _open_store(args)
     reports = store.check(args.card)
@@ -272,12 +361,66 @@ def cmd_status(args) -> int:
     store, _ = _open_store(args)
     counts = store.counts()
     cfg = store.cfg
-    _emit(args, "\n".join([
+    lines = [
         f"vault：{cfg.vault}",
-        f"卡片目录：{cfg.cards_dir}    冻结区：{'、'.join(cfg.history_dirs) or '无'}    检索范围：{'、'.join(cfg.search_dirs())}",
+        f"卡片目录：{cfg.cards_dir}    旧卡存放处：{'、'.join(cfg.history_dirs) or '无'}    检索范围：{'、'.join(cfg.search_dirs())}",
         f"生效中 {counts['生效中']} · 候选 {counts['候选']} · 存疑 {counts['存疑']} · 历史 {counts['历史']}",
         f"待确认的提议：{counts['提议']} 条" + ("（kb review 看清单）" if counts["提议"] else ""),
-    ]), {"vault": str(cfg.vault), "counts": counts})
+    ]
+    lines += _overview_hints(store)
+    data = {"vault": str(cfg.vault), "counts": counts}
+    signals = Signals(cfg)
+    repeated, gaps = signals.repeated(), signals.gaps()
+    if repeated:
+        lines.append("反复在问的问题（前面的结果可能没解决它）：" + "；".join(f"「{r['query']}」{r['count']} 次" for r in repeated[:5]))
+    if gaps:
+        lines.append(f"还没找到答案的问题：{len(gaps)} 个（kb gaps 看清单）")
+    data.update({"repeated": repeated, "open_gaps": gaps})
+    _emit(args, "\n".join(lines), data)
+    return _OK
+
+
+# 一个领域的卡到了这个数，就值得归纳一张总览（先看总览再决定读哪张，省上下文）
+OVERVIEW_WORTH_AT = 5
+
+
+def _overview_hints(store: Store) -> list[str]:
+    """两句话：哪些领域已经有总览，哪些领域的卡多到该做一张了。"""
+    live = [c for c in store.cards() if store.status_of(c) in ("生效中", "候选")]
+    have = {}
+    for card in live:
+        if card.meta.get("overview_for"):
+            have.setdefault(str(card.meta["overview_for"]), []).append(card.title)
+    per_domain: dict[str, int] = {}
+    for card in live:
+        domain = str(card.meta.get("domain") or "")
+        if domain:
+            per_domain[domain] = per_domain.get(domain, 0) + 1
+    ripe = sorted(d for d, n in per_domain.items() if n >= OVERVIEW_WORTH_AT and d not in have)
+    out = []
+    if have:
+        out.append("已有总览的领域：" + "、".join(sorted(have)))
+    if ripe:
+        out.append(f"卡多到该做一张总览的领域（每张 ≥{OVERVIEW_WORTH_AT} 张卡，还没有总览）：" + "、".join(ripe) + "。做法：让 AI 读这个领域的卡，归纳成一张，用 kb propose --overview 提交")
+    return out
+
+
+def cmd_gaps(args) -> int:
+    store, _ = _open_store(args)
+    signals = Signals(store.cfg)
+    if args.resolve:
+        gone = signals.resolve_gap(args.resolve)
+        _emit(args, f"已从缺口清单里划掉「{args.resolve}」" + ("" if gone else "（它本来就不在清单里）"),
+              {"ok": True, "resolved": gone})
+        return _OK
+    gaps = signals.gaps(args.limit)
+    if not gaps:
+        text = "缺口清单是空的：搜过的问题都找到了答案。"
+    else:
+        text = f"搜过但没找到答案的问题，新的在前（共 {len(gaps)} 个）：" + ("" if len(gaps) < args.limit else "，只列出前几个")
+        text += "\n" + "\n".join(f"  {g['at'][:10]}  {g['q']}" for g in gaps)
+        text += "\n补上答案后再搜一次会自动划掉，或用 kb gaps --resolve <问题>。"
+    _emit(args, text, {"gaps": gaps})
     return _OK
 
 
@@ -298,8 +441,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     init = sub.add_parser("init", help="在 vault 里建立配置和卡片目录")
     init.add_argument("--cards-dir", default=DEFAULT_CARDS_DIR)
-    init.add_argument("--history-dir", action="append", help="冻结区里的旧目录，可重复")
-    init.add_argument("--index-dir", action="append", help="参与查重与检索的目录，可重复；不填则只有卡片目录和冻结区")
+    init.add_argument("--history-dir", action="append", help="旧卡的存放处，程序不往这里写新卡；可重复")
+    init.add_argument("--index-dir", action="append", help="参与查重与检索的目录，可重复；不填则只有卡片目录和旧卡目录")
     init.add_argument("--force", action="store_true", help="重写已有的配置")
     init.set_defaults(func=cmd_init)
 
@@ -319,9 +462,24 @@ def build_parser() -> argparse.ArgumentParser:
     review.add_argument("--replace", action="store_true", help="配合 --update：整体替换那张卡的正文")
     review.set_defaults(func=cmd_review)
 
-    show = sub.add_parser("show", help="打印一张卡或一条提议的全文")
+    show = sub.add_parser("show", help="打印一张卡或一条提议的全文（等同 kb read --full）")
     show.add_argument("card")
     show.set_defaults(func=cmd_show)
+
+    search = sub.add_parser("search", help="搜库里的知识；每条结果自带最相关的小节")
+    search.add_argument("query", help="问题或关键词")
+    search.add_argument("--domain", help="只在这个领域里找")
+    search.add_argument("--kind", help="只找这种知识性质：事实 / 做法 / 案例 / 参考")
+    search.add_argument("--limit", type=int, default=5, help="最多返回几条，默认 5")
+    search.add_argument("--variants", help="检索变体，逗号分隔：同义词、英文术语、上位词")
+    search.add_argument("--all", action="store_true", help="把被搁置的存疑卡和历史卡也一起搜")
+    search.set_defaults(func=cmd_search)
+
+    read = sub.add_parser("read", help="读一张卡：默认只读开头，按小节读，要看整张加 --full")
+    read.add_argument("card", help="卡的路径、文件名或标题")
+    read.add_argument("--section", help="只读这一节（小节名，可以只写一部分）")
+    read.add_argument("--full", action="store_true", help="读整张卡，含前言")
+    read.set_defaults(func=cmd_read)
 
     for name, text in (("promote", "转为生效中"), ("doubt", "标记为存疑"), ("restore", "恢复到之前的状态"), ("archive", "归档为历史")):
         p = sub.add_parser(name, help=text)
@@ -337,8 +495,13 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("card")
     check.set_defaults(func=cmd_check)
 
-    status = sub.add_parser("status", help="各状态的卡片数和待确认的提议")
+    status = sub.add_parser("status", help="各状态的卡片数、待确认的提议、哪些领域该做总览")
     status.set_defaults(func=cmd_status)
+
+    gaps = sub.add_parser("gaps", help="搜过但没找到答案的问题：知识库最该补的地方")
+    gaps.add_argument("--limit", type=int, default=20, help="最多列几条，默认 20")
+    gaps.add_argument("--resolve", metavar="问题", help="这个问题已经有了答案，从清单里划掉")
+    gaps.set_defaults(func=cmd_gaps)
 
     # 让全局选项也能写在子命令后面。子命令上的默认值用 SUPPRESS：没给时这个属性
     # 根本不出现，主命令的值得以保留；给了就正常覆盖。不需要事后合并。

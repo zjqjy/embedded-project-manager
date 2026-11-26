@@ -1,6 +1,8 @@
 """测试公用：把源码目录加进导入路径；提供一个带 git 和最小配置的临时 vault。"""
 from __future__ import annotations
 
+import contextlib
+import io
 import subprocess
 import sys
 from pathlib import Path
@@ -11,7 +13,8 @@ SRC = Path(__file__).resolve().parents[1] / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from kb import config  # noqa: E402
+from kb import cli, config  # noqa: E402
+from kb.signals import Signals  # noqa: E402
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -21,11 +24,24 @@ def git(cwd: Path, *args: str) -> str:
     return done.stdout.strip()
 
 
+def run(vault: Path | None, *args: str) -> tuple[int, str, str]:
+    """从命令行入口走一遍，返回（退出码，标准输出，标准错误）。"""
+    out, err = io.StringIO(), io.StringIO()
+    argv = ["--vault", str(vault), *args] if vault is not None else list(args)
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = cli.main(argv)
+    return code, out.getvalue(), err.getvalue()
+
+
 @pytest.fixture
 def vault(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """带 git 的临时 vault：卡片目录、冻结区、配置文件都已就位，并有一次种子提交。"""
+    """带 git 的临时 vault：卡片目录、旧卡目录、配置文件都已就位，并有一次种子提交。"""
     monkeypatch.setenv(config.USER_CONFIG_ENV, str(tmp_path / "no-user-config.toml"))
     monkeypatch.delenv(config.VAULT_ENV, raising=False)
+    # 把「今天」固定下来：卡片的文件名带日期，不固定的话测试过了午夜就会坏。
+    monkeypatch.setenv("KB_TODAY", "2026-11-26")
+    # 使用信号默认写到 ~/.kb/，测试里改到临时目录，别把测试数据和真实的混在一起
+    monkeypatch.setattr(Signals, "_default_root", staticmethod(lambda: tmp_path / "signals"))
     root = tmp_path / "vault"
     root.mkdir()
     git(root, "init", "-q")

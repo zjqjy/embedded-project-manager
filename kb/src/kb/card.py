@@ -84,15 +84,16 @@ def read_card(path: Path, vault: Path) -> Card:
 
 
 def canonical_status(meta: dict, rel: str, cfg: Config) -> str:
-    """卡片的新状态。优先级：卡片自己写的新状态 > 位于冻结区 > 旧状态映射 > 候选。
+    """卡片的新状态。优先级：卡片自己写的新状态 > 旧状态映射 > 候选。
 
     「提议」只存在于收件箱里；出现在别处时按候选对待。
+
+    位于哪个目录不决定状态。旧快捕卡一开始也按候选对待，因为其中很多是还在用的知识；
+    真正成为历史只有两条路：被明确归档，或者被新卡重写取代（那时卡片自己会写着「历史」）。
     """
     raw = str(meta.get("status") or "").strip()
     if raw in CARD_STATES:
         return raw
-    if cfg.is_history(rel):
-        return "历史"
     if raw in cfg.legacy_status:
         return cfg.legacy_status[raw]
     return "候选"

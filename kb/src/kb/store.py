@@ -114,6 +114,7 @@ class Draft:
     source: str = SOURCE_MANUAL
     origin: dict = field(default_factory=dict)
     applies_when: str | None = None
+    overview_for: str | None = None   # 主题总览卡：概括的是哪个领域。留空表示不是总览
     sensitive: bool = False
     related: list[str] = field(default_factory=list)
 
@@ -158,6 +159,10 @@ def normalize_draft(draft: Draft) -> Draft:
         kind=(draft.kind or "").strip() or None,
         domain=(draft.domain or "").strip() or None,
         applies_when=(draft.applies_when or "").strip() or None,
+        # 总览标记可以是开关或一个领域名。开关（真）表示「概括我自己的领域」，
+        # 这里先留一个空串占位——不能变成 None，否则「是总览」这个信息就丢了；领域在检查那一步填。
+        overview_for=(None if not draft.overview_for else
+                      "" if draft.overview_for is True else str(draft.overview_for).strip()),
     )
 
 
@@ -172,6 +177,7 @@ def draft_from_card(card: Card, source: str | None = None) -> Draft:
         source=source or str(meta.get("source") or SOURCE_MANUAL),
         origin=dict(meta.get("origin") or {}),
         applies_when=str(meta.get("applies_when")) if meta.get("applies_when") else None,
+        overview_for=str(meta.get("overview_for")) if meta.get("overview_for") else None,
         sensitive=bool(meta.get("sensitive")),
     )
 
@@ -186,14 +192,29 @@ def check_schema(draft: Draft, cfg: Config) -> Report:
         rep.errors.append("缺少领域（domain）")
     if draft.kind == HOWTO and not draft.applies_when:
         rep.errors.append("做法卡必须写适用条件（applies_when）：它在什么情况下才成立")
+    if draft.overview_for and draft.overview_for != draft.domain:
+        rep.errors.append(f"总览卡概括的是「{draft.overview_for}」，自己的领域却写成了「{draft.domain}」。两者要一致")
     return rep
+
+
+TODAY_ENV = "KB_TODAY"
+
+
+def _today_from_env() -> dt.date | None:
+    """环境变量 KB_TODAY（YYYY-MM-DD）：测试用它把「今天」固定下来，免得结果随日期变。格式不对就当没设。"""
+    raw = os.environ.get(TODAY_ENV, "").strip()
+    try:
+        return dt.date.fromisoformat(raw) if raw else None
+    except ValueError:
+        return None
 
 
 class Store:
     def __init__(self, cfg: Config, today: dt.date | None = None):
         self.cfg = cfg
         self.vault = cfg.vault
-        self.today = today or dt.date.today()
+        # 日期决定卡片的文件名和「今天」的记录。没传时看环境变量 KB_TODAY（测试用它固定日期），再退回当天。
+        self.today = today or _today_from_env() or dt.date.today()
         self._cards: list[Card] | None = None
         self._names: dict[str, list[Path]] | None = None
 
@@ -324,12 +345,26 @@ class Store:
         if flags.sensitive:
             # 用户确认了是敏感内容：卡片一律打标。检查没识别出来（漏报）时也听用户的。
             draft.sensitive = True
-        schema = check_schema(draft, self.cfg)
+        schema = check_schema(draft, self.cfg)   # 先查：总览写的领域和自己的领域是否矛盾
+        if draft.overview_for is not None:
+            # 是总览。概括的领域默认就是它自己的领域，写总览时不必重复写一遍。
+            # 这一步要放在检查之后：先改成一致，就永远查不出矛盾了。
+            draft.overview_for = draft.domain or draft.overview_for
+        if draft.overview_for:
+            # 一个领域只能有一张总览：两张互相覆盖，检索时不知道该把哪张放前面。
+            # 更新或重写那张总览本身不算重复，所以把正在改的这张排除掉。
+            others = [c for c in self.cards() if c.meta.get("overview_for") == draft.overview_for
+                      and self.status_of(c) != "历史" and c.rel not in (exclude or ())]
+            if others:
+                schema.errors.append(f"领域「{draft.overview_for}」已经有一张总览了：{others[0].rel}。要改它用 --update，要换掉它用 --supersede")
         style = check_style(draft.title, draft.body, self.cfg.title_max_cjk, title_is_new)
         sensitive = check_sensitive(draft.title + "\n" + draft.body, self.cfg.sensitive_extra)
         if not sensitive.ok and draft.sensitive:
             sensitive = Report("敏感", warnings=["含敏感内容，已标记 sensitive: true，不送任何云端处理"])
-        matches = Duplicates(((c.rel, c.title, c.path.stem) for c in self.cards()), exclude or ()).find(draft.title)
+        # 查重只在在用的卡里找。历史的卡是被淘汰的内容，新卡和它像是正常的：
+        # 重写一张旧卡之后，旧卡当场成为历史，同一主题的新卡不该再被它挡住。
+        live = (c for c in self.cards() if self.status_of(c) != "历史")
+        matches = Duplicates(((c.rel, c.title, c.path.stem) for c in live), exclude or ()).find(draft.title)
         let_through = bool(flags.update or flags.supersede or flags.new)
         duplicate = duplicate_report(matches, blocking=blocking_duplicates and not let_through)
         attachments = check_attachments(parse_attachments(draft.body), self._resolver(card_dir))
@@ -352,6 +387,8 @@ class Store:
             meta["sensitive"] = True
         if draft.kind == HOWTO:
             meta["applies_when"] = draft.applies_when
+        if draft.overview_for:
+            meta["overview_for"] = draft.overview_for
         return meta
 
     def _with_related(self, body: str, related: list[str]) -> str:
@@ -539,9 +576,10 @@ class Store:
     # ---------------------------------------------------------------- 写：已有的卡
 
     def _merged(self, card: Card, draft: Draft) -> Draft:
-        return replace(draft, title=card.title, kind=draft.kind or (str(card.meta.get("kind")) if card.meta.get("kind") else None),
-                       domain=draft.domain or (str(card.meta.get("domain")) if card.meta.get("domain") else None),
-                       applies_when=draft.applies_when or (str(card.meta.get("applies_when")) if card.meta.get("applies_when") else None))
+        keep = lambda key: str(card.meta.get(key)) if card.meta.get(key) else None
+        return replace(draft, title=card.title, kind=draft.kind or keep("kind"), domain=draft.domain or keep("domain"),
+                       applies_when=draft.applies_when or keep("applies_when"),
+                       overview_for=draft.overview_for or keep("overview_for"))  # 更新总览卡时别把标记弄丢
 
     def _append(self, card: Card, draft: Draft, flags: Flags) -> Path:
         """给已有的卡追加一段（或整体替换），顺手把旧格式升级成新格式。"""
@@ -561,6 +599,8 @@ class Store:
             meta["origin"] = draft.origin
         if draft.kind == HOWTO and draft.applies_when:
             meta["applies_when"] = draft.applies_when
+        if draft.overview_for:
+            meta["overview_for"] = draft.overview_for
         if draft.sensitive:
             meta["sensitive"] = True
         heading = f"# {card.title}"
