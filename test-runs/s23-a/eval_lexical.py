@@ -9,9 +9,13 @@
   评测集文件 eval-questions.json 里登记了 vault 路径和每题应命中的卡。
 
 方案：
-  A 现有做法 —— 中文切二元组，标题×3 / tags×2 / 正文计数封顶 3 / 整串命中 +5（复刻 search.py）
+  A 现有做法 —— 中文切二元组，标题×3 / tags×2 / 正文计数封顶 3 / 整串命中 +5（复刻 tools/vault/search.py，单查询）
   B 分词+FTS5 —— jieba 分词后写入 SQLite FTS5，bm25() 排序
   C 分词+FTS5+查询扩展 —— 同 B，查询再并上原文里的英文/数字 token
+  D 二元组+FTS5 —— 沿用 A 的二元组切法，但交给 FTS5 用 bm25() 排序（不依赖分词库）
+
+更正（2026-11-26）：首版 a_tokens 把「非中文替换成空格」写反成「中文替换成空格」，
+A 组实际只有英文词和整串匹配，低估了现有做法。已按 search.py 原逻辑修正，并补 D 组对照。
 """
 import json
 import re
@@ -56,24 +60,33 @@ def load_docs():
 
 # ---------- A：现有做法（复刻 tools/vault/search.py 的计分） ----------
 def a_tokens(text):
+    """与 tools/vault/search.py 的 tokenize 一致：英文词 + IP/长数字 + 中文二元组。"""
     words = [w.lower() for w in re.findall(r"[A-Za-z][A-Za-z0-9_+-]{1,}", text)]
     nums = [n for n in NUM_RE.findall(text) if not YEAR_RE.match(n)]
+    cjk_only = re.sub(r"[^\u4e00-\u9fff]", " ", text)  # 非中文替换成空格（search.py 原逻辑）
     grams = []
-    for chunk in CJK_RE.sub(" ", text).split():
+    for chunk in cjk_only.split():
         grams += [chunk[i:i + 2] for i in range(len(chunk) - 1)]
     return words + nums + grams
 
 
 def score_a(docs, q):
+    """复刻 search.py 的 score_one（单查询、不带 expand）：标题×3、tags×2、正文计数封顶 3、整串命中 +5。"""
     toks = [t for t in a_tokens(q) if t]
     out = []
     qn = " ".join(q.split()).lower()
     for d in docs:
-        body, title_l = d["text"].lower(), d["title"].lower()
+        text = d["text"]
+        body, title_l = text.lower(), d["title"].lower()
+        fm = re.match(r"^---\n(.*?)\n---\n", text, re.S)
+        tm = re.search(r"^tags:.*$", fm.group(1), re.M) if fm else None
+        tags_l = tm.group(0).lower() if tm else ""
         s = 0
         for t in set(toks):
             if t in title_l:
                 s += 3
+            if t in tags_l:
+                s += 2
             n = body.count(t)
             if n:
                 s += min(n, 3)
@@ -84,7 +97,7 @@ def score_a(docs, q):
         if s > 0:
             out.append((s, d["rel"]))
     out.sort(key=lambda x: -x[0])
-    return [r for _, r in out]
+    return [r for _, r in out][:TOP]
 
 
 # ---------- B / C：jieba + FTS5 ----------
@@ -107,18 +120,18 @@ def seg(text):
     return toks
 
 
-def build_fts(docs):
+def build_fts(docs, tokenizer=seg):
     con = sqlite3.connect(":memory:")
     con.execute("create virtual table t using fts5(rel, title, body, tokenize='unicode61')")
     con.executemany(
         "insert into t(rel, title, body) values (?,?,?)",
-        [(d["rel"], " ".join(seg(d["title"])), " ".join(seg(d["text"]))) for d in docs],
+        [(d["rel"], " ".join(tokenizer(d["title"])), " ".join(tokenizer(d["text"]))) for d in docs],
     )
     return con
 
 
-def qexpr_b(q):
-    toks = seg(q)
+def qexpr_b(q, tokenizer=seg):
+    toks = tokenizer(q)
     return " OR ".join('"%s"' % t.replace('"', "") for t in toks)
 
 
@@ -142,6 +155,7 @@ def main():
     docs = load_docs()
     print(f"docs indexed: {len(docs)}")
     con = build_fts(docs)
+    con_d = build_fts(docs, tokenizer=a_tokens)
     t0 = time.time()
     for q in EV["questions"]:
         score_a(docs, q["q"])
@@ -151,34 +165,40 @@ def main():
         con.execute("select rel from t where t match ? limit 5", (qexpr_b(q["q"]),)).fetchall()
     tb = (time.time() - t0) / len(EV["questions"]) * 1000
 
-    res = {"A 现有二元组": {}, "B 分词+FTS5": {}, "C 分词+FTS5+扩展": {}}
+    methods = (
+        ("A 现有二元组", lambda q: score_a(docs, q)),
+        ("B 分词+FTS5", lambda q: rank_fts(con, qexpr_b(q))),
+        ("C 分词+FTS5+扩展", lambda q: rank_fts(con, qexpr_c(q))),
+        ("D 二元组+FTS5", lambda q: rank_fts(con_d, qexpr_b(q, tokenizer=a_tokens))),
+    )
+    names = [n for n, _ in methods]
+    res = {n: {} for n in names}
     detail = []
     for q in EV["questions"]:
         want = q["expect"]
         row = {"id": q["id"], "kind": q["kind"], "q": q["q"]}
-        for name, ranked in (("A 现有二元组", score_a(docs, q["q"])),
-                             ("B 分词+FTS5", rank_fts(con, qexpr_b(q["q"]))),
-                             ("C 分词+FTS5+扩展", rank_fts(con, qexpr_c(q["q"])))):
+        for name, fn in methods:
+            ranked = fn(q["q"])[:TOP]
             rank = ranked.index(want) + 1 if want in ranked else None
             row[name] = rank
             res[name][q["kind"]] = res[name].get(q["kind"], []) + [rank]
         detail.append(row)
 
-    print(f"avg latency per query: A {ta:.1f} ms | B {tb:.1f} ms (prefix FTS5)")
+    print(f"avg latency per query: A {ta:.1f} ms | B {tb:.1f} ms")
     print()
-    print(f"{'题':<8}{'类型':<8}{'A':>4}{'B':>4}{'C':>4}  问题")
+    print(f"{'题':<8}{'类型':<8}" + "".join(f"{n:>18}" for n in names) + "  问题")
     for r in detail:
-        f = lambda x: "  -" if x is None else f"{x:>3}b" if x > 5 else f"{x:>4}"
-        print(f"{r['id']:<8}{r['kind']:<8}{f(r['A 现有二元组']):>4}{f(r['B 分词+FTS5']):>4}{f(r['C 分词+FTS5+扩展']):>4}  {r['q']}")
+        f = lambda x: "-" if x is None else str(x)
+        print(f"{r['id']:<8}{r['kind']:<8}" + "".join(f"{f(r[n]):>18}" for n in names) + f"  {r['q']}")
     print()
-    print(f"{'类型':<10}{'A top1/top5':>14}{'B top1/top5':>14}{'C top1/top5':>14}")
+    print(f"{'类型':<10}" + "".join(f"{n:>18}" for n in names))
     for kind in ["两字词", "同义改写", "英文术语", "直接提问", "全部"]:
         line = f"{kind:<10}"
-        for name in res:
-            ranks = [x for k, v in res[name].items() if kind == "全部" or k == kind for x in v]
+        for n in names:
+            ranks = [x for k, v in res[n].items() if kind == "全部" or k == kind for x in v]
             t1 = sum(1 for x in ranks if x == 1)
             t5 = sum(1 for x in ranks if x)
-            line += f"{t1:>7}/{t5:<6}"
+            line += f"{t1:>9}/{t5:<8}"
         print(line)
     (EVAL_DIR / "result-lexical.json").write_text(json.dumps(detail, ensure_ascii=False, indent=1), encoding="utf-8")
 
