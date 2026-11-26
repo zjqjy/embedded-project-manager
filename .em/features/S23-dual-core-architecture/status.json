@@ -1,0 +1,16 @@
+{
+  "feature": "S23-dual-core-architecture",
+  "grade": "deep",
+  "stage": "planned",
+  "substep": "S23-A",
+  "discussion_id": "20261126-dual-core-architecture",
+  "phases": {
+    "split": "completed",
+    "requirements": "completed",
+    "hardware": "skipped",
+    "brainstorm": "completed",
+    "milestones": "completed"
+  },
+  "substeps": ["A", "B", "C", "D", "E", "F", "G"],
+  "updated": "2026-11-26"
+}

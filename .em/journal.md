@@ -28,3 +28,14 @@
 - 实测：本机 auto 模式 3 ok/3 自动修（ai_cmd 写入、ZCode SessionStart 补注册、Claude SessionEnd 补注册，各带备份）；破坏性测试 guide 不动手/fix-only 修回/buddy_bridge 无损；--embedded 8 ok（UV4 真实探测），OpenOCD 缺失给指引
 - 修复的坑：em_config 路径（tools/vault 子目录）、YAML 行内注释、nowin 遮蔽、detect_tools PYTHONPATH
 - 下一步：用户验收 → /em verify s22
+
+## [2026-11-26 18:21] 决策: S23 立项——「知识库 + 项目管理」双核重设计（重档）
+- 痛点：规则几乎全写在说明文档里，项目文件反复膨胀、全局项目无人维护、自动蒸馏 77 张卡零翻阅
+- 选定：知识库独立成一个程序（命令行 + MCP），EM 保留项目管理；入库三道门（AI 筛 → 用户批量点头 → 用过且有效才生效）
+- 用户追加：不重复造轮子——A（选型与基线）是闸门，每个组件默认用现成方案
+
+## [2026-11-26 18:21] 会话: S23 R0 八问 + 阶段 1~5 完成 + 调研落盘
+- 调研：basic-memory / skills / spec-kit / lieflat-less-ai-tone 等项目，ACE、LongMemEval、RAPTOR、HippoRAG 2 等论文
+- 实测：数据库自带全文检索对中文两字词搜不到；台式机到笔记本走中继未直连；87 张卡标题中位数 47 字
+- 产出：`features/S23-dual-core-architecture/`（README + plan + status）、`docs/research/2026-11-26-dual-core-architecture.md`
+- 下一步：开工 S23-A 选型与基线
