@@ -4,6 +4,10 @@
 
   python eval_lexical.py            跑 24 题，输出每题名次和汇总
 
+评测集与结果不放版本库（含个人笔记的标题），放在仓库外：
+  目录由环境变量 EM_EVAL_DIR 指定；未设置时用 ~/.em/eval/<本目录名>（即 ~/.em/eval/s23-a/）。
+  评测集文件 eval-questions.json 里登记了 vault 路径和每题应命中的卡。
+
 方案：
   A 现有做法 —— 中文切二元组，标题×3 / tags×2 / 正文计数封顶 3 / 整串命中 +5（复刻 search.py）
   B 分词+FTS5 —— jieba 分词后写入 SQLite FTS5，bm25() 排序
@@ -19,7 +23,12 @@ from pathlib import Path
 import jieba
 
 HERE = Path(__file__).parent
-EV = json.loads((HERE / "eval-questions.json").read_text(encoding="utf-8-sig"))
+import os  # noqa: E402
+
+EVAL_DIR = Path(os.environ.get("EM_EVAL_DIR") or (Path.home() / ".em" / "eval" / HERE.name)).expanduser()
+EV = json.loads((EVAL_DIR / "eval-questions.json").read_text(encoding="utf-8-sig"))
+if not EV or not EV.get("questions"):
+    raise SystemExit(f"评测集缺失或为空：{EVAL_DIR / 'eval-questions.json'}（可用环境变量 EM_EVAL_DIR 指定目录）")
 VAULT = Path(EV["vault"])
 SKIP = {".git", ".obsidian", ".em", ".scripts", ".prompts", ".logs", "06_归档", "assets", "node_modules"}
 ASCII_RE = re.compile(r"[A-Za-z][A-Za-z0-9_+.-]{1,}|0x[0-9a-fA-F]+|\d{2,}")
@@ -171,7 +180,7 @@ def main():
             t5 = sum(1 for x in ranks if x)
             line += f"{t1:>7}/{t5:<6}"
         print(line)
-    (HERE / "result-lexical.json").write_text(json.dumps(detail, ensure_ascii=False, indent=1), encoding="utf-8")
+    (EVAL_DIR / "result-lexical.json").write_text(json.dumps(detail, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
 if __name__ == "__main__":

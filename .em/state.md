@@ -28,6 +28,6 @@
 | S23 方案与拆分 | `features/S23-dual-core-architecture/plan.md` |
 | S23-A 选型报告 | `features/S23-dual-core-architecture/s23-a-report.md` |
 | 调研依据 | `docs/research/2026-11-26-dual-core-architecture.md` |
-| 评测集与实测脚本 | `test-runs/s23-a/` |
+| 评测集与实测脚本 | 脚本 `test-runs/s23-a/`；评测集在仓库外 `~/.em/eval/s23-a/` |
 
 <!-- state.md 由 init/new/result/arch 命令自动维护；用户也可直接编辑 -->

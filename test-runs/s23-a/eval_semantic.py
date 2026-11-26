@@ -21,7 +21,7 @@ import numpy as np
 from fastembed import TextEmbedding
 
 sys.path.insert(0, str(Path(__file__).parent))
-from eval_lexical import EV, VAULT, SKIP, build_fts, load_docs, qexpr_b  # noqa: E402
+from eval_lexical import EV, EVAL_DIR, VAULT, SKIP, build_fts, load_docs, qexpr_b  # noqa: E402
 
 HERE = Path(__file__).parent
 TOP, CAND, K_RRF = 5, 20, 60
@@ -93,7 +93,7 @@ def main():
             rs = [x for k, v in agg[n].items() if kind == "全部" or k == kind for x in v]
             line += f"{sum(1 for x in rs if x == 1):>8}/{sum(1 for x in rs if x):<7}"
         print(line)
-    (HERE / "result-semantic.json").write_text(json.dumps(detail, ensure_ascii=False, indent=1), encoding="utf-8")
+    (EVAL_DIR / "result-semantic.json").write_text(json.dumps(detail, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
 if __name__ == "__main__":

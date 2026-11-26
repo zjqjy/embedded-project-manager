@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from eval_lexical import EV, VAULT, SKIP  # noqa: E402
+from eval_lexical import EV, EVAL_DIR, VAULT, SKIP  # noqa: E402
 
 HERE = Path(__file__).parent
 SEC_RE = re.compile(r"(?m)^#{2,3}\s+(.+)$")
@@ -102,7 +102,7 @@ def main():
     print(f"快捕卡标题汉字数: 中位 {statistics.median(titles):.0f}, p75 {q[6]:.0f}, p90 {q[8]:.0f}, 最大 {max(titles)}")
     print("建议阈值: 25 字 → 触发 {:.0%}；30 字 → 触发 {:.0%}".format(
         sum(1 for t in titles if t > 25) / len(titles), sum(1 for t in titles if t > 30) / len(titles)))
-    (HERE / "result-style.json").write_text(
+    (EVAL_DIR / "result-style.json").write_text(
         json.dumps([{"rel": r["rel"], "hits": check(r)} for r in rows], ensure_ascii=False, indent=1), encoding="utf-8")
 
 
