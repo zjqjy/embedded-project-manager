@@ -6,6 +6,8 @@ __pycache__/
 
 # Test artifacts
 test-runs/*/.em/
+test-runs/**/.venv-*/
+test-runs/**/.model-cache/
 
 # IDE
 .vscode/
