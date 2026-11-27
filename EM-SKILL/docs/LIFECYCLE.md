@@ -9,26 +9,25 @@
 |---|------------|-----------------|-----------------|--------|
 | 1 | `state.md` | init 时创建（2 文件之一） | **不归档**；> 50 行 → rec **硬拒绝**，强制 `/em migrate-state` 瘦身 | `/em rec` 每次检查 |
 | 2 | `project.json` | init 时创建 | 永不死亡（项目元数据） | — |
-| 3 | `project-spec.md` | **首次写步骤表时**创建（new 中/重档） | 已归档主步骤的行 > 20 → 老段移 `history/spec-archive-<date>.md` | `/em arch` |
-| 4 | `decisions.md` | 首次记决策时创建 | > 300 行 → 头部老条目移 history | `/em arch` |
-| 5 | `problem-log.md` | 首次记问题时创建 | closed 条目关闭 > 30 天 → 整段移 `history/<年>/<月>/problem-log-closed.md` | `/em arch` |
-| 6 | `memory-log.md`（旧版） | 仅旧项目存在 | > 600 行按会话归档；v4 迁移后由 journal.md 取代 | `/em arch` / `/em migrate` |
-| 7 | `sessions/sess-*.md` | `/em result` 每次追加 | 单文件永不改；会话数无上限，`/em sessions` 只列最近 N | — （v4 起由 journal.md 取代） |
-| 8 | `discussion/<date>-<slug>/` | **用户确认后**才创建（S17-A 落盘确认门） | 轻档**不创建**；主步骤归档 → 整目录移 history | `/em result s<N>-通过` |
-| 9 | `checkpoints/HVR-*.md` | `/em verify` 生成 | 随所属步骤 discussion 目录一起归档（v4 起与 plan 同目录） | `/em result` / `/em arch` |
-| 10 | `logs/*.log` | verify/串口/编译时写入 | 保留最新 10 份，其余删除（被 HVR/problem-log 引用的豁免） | `/em logs-clean` |
-| 11 | `cache/` | loader 运行时 | `--all` 时整删（自动重建）；**不入 git**（.gitignore 已覆盖） | `/em logs-clean --all` |
-| 12 | `history/**` | 归档动作写入 | 永不删除（最终归宿） | — |
+| 3 | `problem-log.md` | 首次记问题时创建 | closed 条目关闭 > 30 天 → 整段移 `history/<年>/<月>/problem-log-closed.md` | `/em arch` |
+| 4 | `discussion/<date>-<slug>/` | **用户确认后**才创建（S17-A 落盘确认门） | 轻档**不创建**；主步骤归档 → 整目录移 history | `/em result s<N>-通过` |
+| 5 | `checkpoints/HVR-*.md` | `/em verify` 生成 | 随所属步骤 discussion 目录一起归档（v4 起与 plan 同目录） | `/em result` / `/em arch` |
+| 6 | `logs/*.log` | verify/串口/编译时写入 | 保留最新 10 份，其余删除（被 HVR/problem-log 引用的豁免） | `/em logs-clean` |
+| 7 | `cache/` | loader 运行时 | `--all` 时整删（自动重建）；**不入 git**（.gitignore 已覆盖） | `/em logs-clean --all` |
+| 8 | `history/**` | 归档动作写入 | 永不删除（最终归宿） | — |
+
+> v4 已废弃、不再生成：`project-spec.md`、`decisions.md`、`memory-log.md`（旧版）、`sessions/sess-*.md`。
+> 职责并入 state.md / journal.md / features/（迁移见 `commands/migrate.md` §v4）；旧项目残留文件由 `/em migrate` 清理。
 
 ## 二、各命令的收尾义务（引用上表，不自创规则）
 
 | 命令 | 收尾时必须检查 |
 |------|---------------|
-| `/em rec` | #1 state.md 行数（硬闸门） |
-| `/em result s<N>-通过` | #8 discussion 归档提示（主步骤完成时） |
-| `/em arch` | #3 #4 #5 #6 归档扫描 |
-| `/em logs-clean` | #10 #11 |
-| `/em verify` | 无归档义务（只生成 #9） |
+| `/em rec` | #1 state.md 行数（硬闸门；体检由 `tools/emstate.py doctor` 执行） |
+| `/em result s<N>-通过` | #4 discussion 归档提示（主步骤完成时） |
+| `/em arch` | #3 归档扫描；步骤目录归档走 `tools/emstate.py archive` |
+| `/em logs-clean` | #6 #7 |
+| `/em verify` | 无归档义务（只生成 #5） |
 
 ## 三、v4 目标结构（S17-D 定义，迁移见 commands/migrate.md §v4）
 
