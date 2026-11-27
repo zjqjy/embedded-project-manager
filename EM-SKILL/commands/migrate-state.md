@@ -10,6 +10,7 @@
 
 ## 何时用
 - 第一次升级到瘦身版 rec（一次性）；或 state.md 与实际偏离严重时重新生成
+- 注意：它和 state.md 超线的自动压缩**不是一回事**——migrate-state 是从旧版 memory-log.md/project-spec.md 重新生成 state.md；现在的 state.md 超线由 `emstate.py doctor` 自动压缩（挪进 journal.md，只挪不删），不需要来这里
 
 ## 执行流程
 1. **【检测】** 须存在 `memory-log.md` 或 `project-spec.md`，否则提示先 `/em init`

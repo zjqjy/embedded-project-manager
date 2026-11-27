@@ -37,7 +37,7 @@
 
 ## 设计原则
 - 归档单位 = 整个 feature 目录（程序 mv，不再逐文件清理）；规则总表见 `docs/LIFECYCLE.md`
-- state.md >50 行不归档，引导 `/em migrate-state`（rec 硬闸门）
+- state.md >50 行不归档：由 `emstate.py doctor` 自动压缩（挪进 journal），压不下去才 rec 拒绝
 
 ## 相关文件
 - `tools/emstate.py`（archive / sync-index）/ `docs/LIFECYCLE.md` / `commands/logs-clean.md` / `tools/git-changelog/`

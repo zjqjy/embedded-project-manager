@@ -138,7 +138,7 @@ EM-SKILL 提供三类项目支持：
 
 ```
 <STATE_DIR>/   ← .em/
-├── state.md           # ⭐ 唯一活状态（≤50 行，rec 硬闸门）
+├── state.md           # ⭐ 唯一活状态（≤50 行，超线 doctor 自动压缩）
 ├── project.json       # { type, name, embedded?, plugins, ... }
 ├── journal.md         # append-only 时间线（会话/决策/问题闭环/维护）
 ├── problem-log.md     # 只留 open 问题（closed > 30 天归档）

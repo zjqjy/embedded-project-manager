@@ -13,7 +13,7 @@
 项目管理:
   init <name>        项目初始化（自动识别类型，最小生成 2 文件，自动全局登记）
   si <path>          存量接入（代码审计重建状态）
-  rec [name]         恢复项目（只读 state.md；>50 行硬拒绝）
+  rec [name]         恢复项目（只读 state.md；>50 行 doctor 自动压缩，压不下才拒绝）
   stat [-v/steps/next]  状态查看（默认极简）
   migrate            迁移 .emv2/ → .em/
   migrate-state      一键生成 state.md（瘦身）
@@ -31,7 +31,7 @@
 
 工具/索引:
   sum / pi / gi / sw <项目> / help [命令]
-  状态记账一律走: python <SKILL_DIR>/tools/emstate.py next|create|advance|archive|sync-index|doctor|projects
+  状态记账一律走: python <SKILL_DIR>/tools/emstate.py next|create|advance|archive|sync-index|doctor|compact|projects
 
 知识库（可选，无需 Obsidian）:
   vault init [路径] / vault connect <路径> / vault status / vault briefing

@@ -7,7 +7,7 @@
 
 | # | 文件 / 目录 | 生成时机（吝啬） | 死亡规则（自动） | 触发点 |
 |---|------------|-----------------|-----------------|--------|
-| 1 | `state.md` | init 时创建（2 文件之一） | **不归档**；> 50 行 → rec **硬拒绝**，强制 `/em migrate-state` 瘦身 | `/em rec` 每次检查 |
+| 1 | `state.md` | init 时创建（2 文件之一） | **不归档**；> 50 行 → doctor **自动压缩**（挪进 journal，只挪不删），压不下去才 rec 拒绝 | `/em rec` 每次检查 |
 | 2 | `project.json` | init 时创建 | 永不死亡（项目元数据） | — |
 | 3 | `problem-log.md` | 首次记问题时创建 | closed 条目关闭 > 30 天 → 整段移 `history/<年>/<月>/problem-log-closed.md` | `/em arch` |
 | 4 | `discussion/<date>-<slug>/` | **用户确认后**才创建（S17-A 落盘确认门） | 轻档**不创建**；主步骤归档 → 整目录移 history | `/em result s<N>-通过` |
@@ -23,7 +23,7 @@
 
 | 命令 | 收尾时必须检查 |
 |------|---------------|
-| `/em rec` | #1 state.md 行数（硬闸门；体检由 `tools/emstate.py doctor` 执行） |
+| `/em rec` | #1 state.md 行数（超线由 doctor 自动压缩；体检由 `tools/emstate.py doctor` 执行） |
 | `/em result s<N>-通过` | #4 discussion 归档提示（主步骤完成时） |
 | `/em arch` | #3 归档扫描；步骤目录归档走 `tools/emstate.py archive` |
 | `/em logs-clean` | #6 #7 |

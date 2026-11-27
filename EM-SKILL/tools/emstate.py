@@ -17,6 +17,7 @@ CLI（每个子命令均可独立运行，--json 输出机器可读）：
     python emstate.py archive S24                   # 整目录移到 history/features/
     python emstate.py sync-index                    # 以 features/*/status.json 重建索引表
     python emstate.py doctor [--dry-run]            # 体检 + 自愈（程序管的字段才修）
+    python emstate.py compact [--dry-run]           # state.md 超线时自动压缩（挪进 journal.md，只挪不删）
     python emstate.py projects                      # 列出所有登记过的项目和多久没动
 
 全局登记：任何项目跑过本程序都会登记到 ~/.em/projects.json
@@ -25,7 +26,7 @@ CLI（每个子命令均可独立运行，--json 输出机器可读）：
 体检自愈边界（plan.md S23）：
 - 程序管的字段（status.json 缺失、索引缺行/状态不一致）→ 直接修并报告
 - 人写的内容（决策、计划正文）→ 一律不动
-- 修不了的（state.md 超 50 行）→ 只报告
+- 修不了的（压缩后 state.md 仍超 50 行）→ 只报告
 """
 
 from __future__ import annotations
@@ -74,6 +75,13 @@ def find_state_dir(start: Path) -> Path | None:
 
 
 def today() -> str:
+    env = os.environ.get("KB_TODAY")
+    if env:
+        try:
+            date.fromisoformat(env)
+            return env
+        except ValueError:
+            pass  # 格式不对就当没设，退回当天
     return date.today().isoformat()
 
 
@@ -90,6 +98,14 @@ def _read_text(path: Path) -> str:
 def _write_text(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8", newline="\n")
+
+
+def _atomic_write(path: Path, text: str) -> None:
+    """先写 .tmp 再 rename，不留半成品。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    _write_text(tmp, text)
+    os.replace(tmp, path)
 
 
 def _load_json(path: Path) -> Any:
@@ -440,24 +456,237 @@ def cmd_archive(state_dir: Path, ref: str) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# 体检（doctor）
+# state.md 压缩（compact）—— 只挪不删，被挪走的每一个字都进 journal.md
 # ---------------------------------------------------------------------------
+
+DATE_IN_ITEM_RE = re.compile(r"^- \[(\d{4}-\d{2}-\d{2})\]")
+CHECKED_TODO_RE = re.compile(r"^- \[x\]\s", re.IGNORECASE)
+POINTER_LINE = "见 journal.md 的「资料指针」一节"
+
+
+def _split_sections(text: str) -> tuple[list[str], list[tuple[str, list[str]]]]:
+    """按 `## ` 切小节。返回 (首节前的行, [(标题行, 正文行)])。"""
+    lines = text.splitlines()
+    first = next((i for i, ln in enumerate(lines) if ln.startswith("## ")), len(lines))
+    head = lines[:first]
+    sections: list[tuple[str, list[str]]] = []
+    i = first
+    while i < len(lines):
+        header = lines[i]
+        j = next((k for k in range(i + 1, len(lines)) if lines[k].startswith("## ")), len(lines))
+        sections.append((header, lines[i + 1:j]))
+        i = j
+    return head, sections
+
+
+def _section_index(sections: list[tuple[str, list[str]]], *keywords: str) -> int | None:
+    """按关键词找小节（标题里所有关键词都出现才算），找不到返回 None。"""
+    for idx, (header, _body) in enumerate(sections):
+        if all(kw in header for kw in keywords):
+            return idx
+    return None
+
+
+def _decisions_split(body: list[str]) -> tuple[list[int], list[tuple[str | None, list[str]]]]:
+    """把决策小节正文切成逐条列表项。返回 (非列表行的下标, [(日期或 None, 原始行)])。"""
+    items: list[tuple[str | None, list[str]]] = []
+    non_item: list[int] = []
+    current: list[str] | None = None
+    current_date: str | None = None
+    for i, ln in enumerate(body):
+        if ln.startswith("- "):
+            m = DATE_IN_ITEM_RE.match(ln)
+            current = [ln]
+            current_date = m.group(1) if m else None
+            items.append((current_date, current))
+        elif ln.strip() and current is not None:
+            current.append(ln)  # 列表项的续行归上一条
+        elif ln.strip():
+            non_item.append(i)
+    return non_item, items
+
+
+def _compact_decisions(header: str, body: list[str]) -> tuple[str, list[str], list[str]]:
+    """决策只留最新 3 条。返回 (新标题, 新正文, 被挪走的原始行)。"""
+    non_item, items = _decisions_split(body)
+    # 新旧排序：有日期的按日期降序在前，没有日期的视为更旧排在后面；输出仍按原顺序
+    order = {id(it): i for i, it in enumerate(items)}
+    ranked = sorted(items, key=lambda it: it[0] or "", reverse=True)
+    keep = sorted(ranked[:3], key=lambda it: order[id(it)])
+    drop = sorted(ranked[3:], key=lambda it: order[id(it)])
+    kept_lines = [ln for _, lines in keep for ln in lines]
+    moved = [ln for _, lines in drop for ln in lines]
+    if not drop:
+        return header, body, []
+    new_header = re.sub(r"最近\s*\d+\s*条", "最近 3 条", header)
+    new_body = [body[i] for i in non_item] + kept_lines + _trailing_blanks(body)
+    return new_header, new_body, moved
+
+
+def _trailing_blanks(body: list[str]) -> list[str]:
+    """小节正文末尾的空行（渲染时当小节间分隔，保持原排版）。"""
+    out: list[str] = []
+    for ln in reversed(body):
+        if ln.strip():
+            break
+        out.append(ln)
+    return list(reversed(out))
+
+
+def compact_state_text(text: str, budget: int) -> tuple[str, dict]:
+    """分阶段压缩 state.md 文本，直到不超预算或无可挪内容。
+
+    返回 (压缩后的文本, 挪走的内容)；没超预算返回 (原文, 空)。
+    挪完仍超线也返回挪过的结果，挪空的字典表示没有任何可挪的。
+    阶段顺序：资料指针（整表）→ 已完成待办 → 决策砍到 3 条。Meta / 下一步动作 / 未完成待办一律不动。
+    """
+    if len(text.splitlines()) <= budget:
+        return text, {}
+
+    head, sections = _split_sections(text)
+    moved: dict[str, list[str]] = {}
+
+    def render() -> str:
+        out = list(head)
+        for header, body in sections:
+            out.append(header)
+            out.extend(body)
+        return "\n".join(out).rstrip("\n") + "\n"
+
+    def over() -> bool:
+        return len(render().splitlines()) > budget
+
+    # 阶段 1：详细资料指针整表下沉（尾注 HTML 注释留在 state.md）
+    idx = _section_index(sections, "资料", "指针")
+    if idx is not None:
+        header, body = sections[idx]
+        table_lines = [ln for ln in body if ln.strip() and not ln.strip().startswith("<!--")]
+        tail_notes = [ln for ln in body if ln.strip() and ln.strip().startswith("<!--")]
+        if table_lines:
+            moved["资料指针"] = table_lines
+            sections[idx] = (header, [POINTER_LINE] + tail_notes + _trailing_blanks(body))
+            if not over():
+                return render(), moved
+
+    # 阶段 2：已完成的待办（- [x]）下沉；未完成的 - [ ] 一条不动
+    idx = _section_index(sections, "阻塞")
+    if idx is None:
+        idx = _section_index(sections, "待办")
+    if idx is not None:
+        header, body = sections[idx]
+        done = [ln for ln in body if CHECKED_TODO_RE.match(ln.strip())]
+        if done:
+            moved["已完成的待办"] = done
+            sections[idx] = (header, [ln for ln in body if not CHECKED_TODO_RE.match(ln.strip())])
+            if not over():
+                return render(), moved
+
+    # 阶段 3：决策砍到最新 3 条
+    idx = _section_index(sections, "最近", "关键决策")
+    if idx is not None:
+        header, body = sections[idx]
+        new_header, new_body, dropped = _compact_decisions(header, body)
+        if dropped:
+            moved["较早的决策"] = dropped
+            sections[idx] = (new_header, new_body)
+            if not over():
+                return render(), moved
+
+    # 挪完了仍然超线：也把能挪的交出去，由调用方决定写不写。
+    # 不因为压不到线就一行都不挪：70 行能压到 55 也是实在的进步，一行不挪等于把人卡在 70 行。
+    # 调用方用 fits 字段区分「压到了」和「压过了但没达标」。
+    return render(), moved
+
+
+def cmd_compact(state_dir: Path, dry_run: bool = False) -> dict:
+    """state.md 超线时压缩（挪进 journal.md）。没超线什么都不做。"""
+    state_file = state_dir / "state.md"
+    if not state_file.is_file():
+        raise ValueError("state.md 不存在，无从压缩")
+    text = _read_text(state_file)
+    n_lines = len(text.splitlines())
+    base = {"lines": n_lines, "budget": STATE_MD_LINE_BUDGET, "dry_run": dry_run}
+    if n_lines <= STATE_MD_LINE_BUDGET:
+        return {**base, "compacted": False, "message": f"state.md {n_lines} 行，在预算内，不需要压缩"}
+
+    new_text, moved = compact_state_text(text, STATE_MD_LINE_BUDGET)
+    after_lines = len(new_text.splitlines())
+    fits = after_lines <= STATE_MD_LINE_BUDGET
+    if not moved:
+        # 没有任何可挪的：不写任何文件，剩下的都是不能动的
+        return {**base, "compacted": False, "fits": False, "lines_after": n_lines,
+                "message": f"state.md {n_lines} 行超线，但没有任何可挪的内容（剩下的都是 Meta / 下一步动作 / "
+                           f"未完成待办），需要人来看"}
+    plan = {
+        **base,
+        "compacted": True,
+        "fits": fits,
+        "lines_after": after_lines,
+        "moved": {k: len(v) for k, v in moved.items()},
+        "moved_lines": moved,
+        "message": (f"state.md {n_lines} 行超线，压缩到 {after_lines} 行，下沉内容见 journal.md" if fits else
+                    f"state.md {n_lines} 行超线，能挪的都挪了，压到 {after_lines} 行，仍超预算 "
+                    f"{after_lines - STATE_MD_LINE_BUDGET} 行；剩下的都是不能动的（Meta / 下一步动作 / 未完成待办），"
+                    f"需要人来看"),
+    }
+    if dry_run:
+        return plan
+
+    _atomic_write(state_file, new_text)
+    entry_lines = [
+        f"## [{today()} 00:00] 整理: state.md 超线，下沉了以下内容",
+        "",
+    ]
+    for name in ("较早的决策", "已完成的待办", "资料指针"):
+        if name in moved:
+            entry_lines.append(f"### {name}")
+            entry_lines.extend(moved[name])
+            entry_lines.append("")
+    journal = state_dir / "journal.md"
+    if journal.is_file():
+        old = _read_text(journal)
+        sep = "" if old.endswith("\n\n") else ("\n" if old.endswith("\n") else "\n\n")
+        _atomic_write(journal, old + sep + "\n".join(entry_lines).rstrip("\n") + "\n")
+    else:
+        _atomic_write(journal, "\n".join(entry_lines).rstrip("\n") + "\n")
+    return plan
+
+
+
 
 def doctor(state_dir: Path, dry_run: bool = False) -> dict:
     """体检 + 自愈。程序管的字段直接修并报告；人写的内容不动；修不了的只报告。"""
     problems: list[dict] = []   # 需要人处理（程序修不了）
     fixes: list[dict] = []      # 程序已修（或 dry-run 下将要修）
 
-    # 1. state.md 行数预算 —— 程序不能替用户删内容，只报告
+    # 1. state.md 行数预算 —— 非dry-run时先自动压缩（只挪不删）；dry-run 只报告
     state_file = state_dir / "state.md"
     if state_file.is_file():
         n_lines = len(_read_text(state_file).splitlines())
         if n_lines > STATE_MD_LINE_BUDGET:
-            problems.append({
-                "check": "state.md 行数预算",
-                "detail": f"state.md 共 {n_lines} 行，超出 ≤{STATE_MD_LINE_BUDGET} 行预算；"
-                          f"需人工瘦身（保留 Meta / 下一步动作 / 最近决策 / 阻塞项，其余下沉）",
-            })
+            if dry_run:
+                plan = cmd_compact(state_dir, dry_run=True)
+                target = plan.get("lines_after") if plan.get("compacted") else n_lines
+                problems.append({
+                    "check": "state.md 行数预算",
+                    "detail": f"state.md 共 {n_lines} 行，超出 ≤{STATE_MD_LINE_BUDGET} 行预算；"
+                              f"跑不带 --dry-run 的 doctor 会自动压缩（挪进 journal.md，只挪不删），"
+                              f"预计压到 {target} 行",
+                })
+            else:
+                plan = cmd_compact(state_dir, dry_run=False)
+                if plan.get("fits"):
+                    fixes.append({
+                        "check": "state.md 行数预算",
+                        "detail": f"state.md {n_lines} 行超线，已压缩到 {plan['lines_after']} 行，"
+                                  f"下沉内容见 journal.md",
+                    })
+                else:
+                    # 压过了但没达标也算修了一部分：如实说压到了多少、还差几行
+                    problems.append({
+                        "check": "state.md 行数预算",
+                        "detail": plan["message"],
+                    })
     else:
         problems.append({"check": "state.md 行数预算", "detail": "state.md 不存在"})
 
@@ -635,6 +864,13 @@ def _human_lines(result: dict) -> list[str]:
         if result["problems"]:
             lines.append(f"共 {len(result['problems'])} 项需要人工处理")
         return lines
+    if "lines" in result and "compacted" in result:
+        if not result["compacted"]:
+            return [f"ℹ️ {result['message']}"]
+        lines = [f"{'（dry-run 预演，未写文件）' if result['dry_run'] else '✅'} {result['message']}"]
+        for name, n in result.get("moved", {}).items():
+            lines.append(f"  下沉「{name}」{n} 行 → journal.md")
+        return lines
     if "projects" in result:
         if not result["projects"]:
             return ["（还没有登记任何项目）"]
@@ -679,6 +915,9 @@ def main(argv: list[str] | None = None) -> int:
     p_doctor = sub.add_parser("doctor", help="体检 + 自愈（程序管的字段自动修，人写内容不动）")
     p_doctor.add_argument("--dry-run", action="store_true", help="只报告将要修什么，不写文件")
 
+    p_compact = sub.add_parser("compact", help="state.md 超线时自动压缩（挪进 journal.md，只挪不删）")
+    p_compact.add_argument("--dry-run", action="store_true", help="只报告将要挪什么、能压到多少行，不写文件")
+
     p_projects = sub.add_parser("projects", help="列出所有登记过的项目和多久没动")
     p_projects.add_argument("--em-home-override", default=None, help=argparse.SUPPRESS)
 
@@ -719,6 +958,8 @@ def main(argv: list[str] | None = None) -> int:
             result = sync_index(state_dir)
         elif args.command == "doctor":
             result = doctor(state_dir, dry_run=args.dry_run)
+        elif args.command == "compact":
+            result = cmd_compact(state_dir, dry_run=args.dry_run)
         else:  # pragma: no cover
             parser.print_help()
             return 0
@@ -727,8 +968,10 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     _emit(result, args.json)
-    # doctor 存在程序修不了的问题时返回 1，方便脚本判断
+    # doctor / compact 遇到程序处理不了的问题时返回 1，方便脚本判断
     if args.command == "doctor" and result["problems"]:
+        return 1
+    if args.command == "compact" and result.get("fits") is False:
         return 1
     return 0
 

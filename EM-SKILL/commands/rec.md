@@ -12,12 +12,12 @@
 1. **【状态目录】** `.em/` 不存在 → 提示 `/em init`；非 EM 项目报错（旧版 `.emv2/` 项目先 `/em migrate`）
 2. **【体检（S23）】** 运行 `python "<SKILL_DIR>/tools/emstate.py" doctor --dry-run`：
    - 程序管的字段（status.json 缺失、索引缺行/状态不一致）→ 去掉 `--dry-run` 让程序修，转述修复清单
-   - `state.md` 行数 >50 → **硬闸门，拒绝继续**，输出：
+   - `state.md` 行数 >50 → 也去掉 `--dry-run`，doctor 会自动压缩：把旧决策/已完成待办/资料指针挪进 `journal.md`（只挪不删），然后转述「压到了多少行、下沉了什么」
+   - 压缩之后仍然超线（剩下的 Meta/下一步动作/未完成待办本身就超）→ **硬闸门，拒绝继续**，输出：
      ```
-     ❌ state.md 已 <N> 行，超出 ≤50 行预算，rec 拒绝加载
-        请先运行 /em migrate-state 瘦身，完成后重新 /em rec
+     ❌ state.md 已 <N> 行，压缩后仍超 ≤50 行预算，剩下的都是不能动的内容，rec 拒绝加载
+        请人工处理后重新 /em rec
      ```
-     这是硬闸门不是建议；检查时只读行数，不展开全文
 3. **【最小加载】** 读 `state.md` + `project.json`；旧版项目（无 state.md）回退读 `memory-log.md` 前 ~30 行，并提示 `/em migrate-state`
 4. **【知识检索（S23-F）】** 用 `kb search "<项目名> <当前步骤关键词>"` 检索相关卡；把命中的小节正文（含「候选」卡的未转正提示）并入恢复摘要给 AI；kb 不可用或库未初始化 → 静默跳过，不报错
 5. **【嵌入式插件】** `project.json.type == "embedded"` → 提示 `plugins/embedded/PLUGIN.md`（仅文件名，不展开）
