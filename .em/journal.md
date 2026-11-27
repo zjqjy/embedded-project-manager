@@ -73,4 +73,23 @@
 - 主题总览卡、语义检索开关（只留接口）、缺口清单都做了
 - 验收 27 项全过；验收标准和覆盖门槛是 AI 自己定的、中途调过，已列为待用户过目
 - 产出：`s23-c-report.md`、`test-runs/s23-c/acceptance.py`、`test-runs/s23-c/eval_search.py`
-- 下一步：开工 S23-D
+- 下一步：开工 S23-C 之后的 D
+
+## [2026-11-27 12:30] 步骤: S23-D/E/F/G 的代码完成（子 agent 用 glm-5.3-flash 开发，lead 验收）
+- 开发交给 8 个子 agent，每次派活都指定 glm-5.3-flash；lead 负责拆任务、写任务书、逐批亲自跑测试、读关键代码
+- D：kb 的 MCP 接口（7 个工具，stdio）；做法卡有效满 3 次可晋升为技能，人点头才生成
+- E：`EM-SKILL/tools/emstate.py` 把记账规则变成程序（步骤号、建步骤、推进、归档、索引、体检、全局登记）；24 个命令文档从 1661 行减到 569 行，记账操作改成一行调用
+- F：`kb install`（默认 dry-run，`--apply` 才动，先备份）；EM 的 rec/verify/note/ask 接上 kb search / kb valid / kb note / kb propose；对话蒸馏改走 kb propose，失败回退
+- G：`kb migrate`（默认 dry-run，`--apply` 先备份核对哈希）：补 domain、升级 `.em/`、归档 `.emv2/`、旧脚本移到 `_retired/`。用户决定旧快捕卡不移
+- 测试：kb 168、EM-SKILL 27、lead 自己写的归档验证 11 项，全过
+- 对着真实环境查出并修掉 5 个测试抓不到的问题：
+  1. Claude Code 配置路径少一个点（`~/claude.json` 应为 `~/.claude.json`），测试照着错的断言所以没抓到
+  2. 补领域会把 87 张卡填成「快捕」、34 张填「方法论」，改成只认白名单
+  3. 旧脚本在隐藏目录 `.scripts/` 下，迁移原来一个都找不到
+  4. 「AI:」提交前缀的真实来源是四处硬编码，不只写在规则文字里
+  5. 检索停止回写之后，旧自维护会把 87 张快捕卡满 30 天整批归档，和用户决定相反。规则整个去掉。安装副本还是旧代码（回写与归档配套），此前没有卡被归档过；改动必须整体同步，不能只同步一半
+- 两次 workflow 崩溃（进程清理报错），子 agent 的工作没丢；一次子 agent 越界对真实 HOME 跑了 dry-run，核实为零写入
+- 用户决定：status.json 与索引不一致时以 status.json 为准；S21、S22 的 status.json 过时（停在计划中），按日志改成验证中
+- 真跑安装与迁移没有执行。用户授权过「全部由我来跑」，但其中两步会写三个平台的全局配置、会动安装副本，lead 在动手前又问了一次，尚无答复
+- 产出：`kb/src/kb/{mcp_server,install,migrate}.py`、`EM-SKILL/tools/emstate.py`、`skills/kb/SKILL.md`、`test-runs/s23-f/`、`test-runs/s23-g/`
+- 下一步：等用户决定真跑到哪一步；D 到 G 四步补各自的报告
