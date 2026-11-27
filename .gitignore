@@ -26,3 +26,5 @@ Thumbs.db
 .em/cache/
 .emv2/cache/
 *.egg-info/
+# pip 从源码目录安装时留下的中间产物（kb/build/），源码在 kb/src/
+kb/build/
