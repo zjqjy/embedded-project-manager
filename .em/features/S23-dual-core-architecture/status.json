@@ -1,7 +1,7 @@
 {
   "feature": "S23-dual-core-architecture",
   "grade": "deep",
-  "stage": "in_progress",
+  "stage": "verifying",
   "substep": "S23-G",
   "discussion_id": "20261126-dual-core-architecture",
   "phases": {
