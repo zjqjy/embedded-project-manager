@@ -45,10 +45,10 @@ async def one_result(session, name: str, **arguments) -> dict:
     return json.loads(result.content[0].text)
 
 
-def test_lists_five_tools(vault, tmp_path: Path) -> None:
+def test_lists_exactly_the_seven_tools(vault, tmp_path: Path) -> None:
     async def scenario(session) -> None:
         tools = {tool.name for tool in (await session.list_tools()).tools}
-        assert tools == {"search", "read", "note", "review", "status"}
+        assert tools == {"search", "read", "note", "review", "status", "skills_promotable", "promote_skill"}
 
     asyncio.run(with_session(vault, tmp_path / "signals", scenario))
 

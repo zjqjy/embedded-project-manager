@@ -200,7 +200,35 @@ def status() -> str:
     store = _open_store()
     signals = Signals(store.cfg)
     return _payload({"vault": str(store.cfg.vault), "counts": store.counts(),
+                     "promotion_ready": store.promotion_count(),
                      "repeated": signals.repeated(), "open_gaps": signals.gaps()})
+
+
+@mcp.tool()
+def skills_promotable() -> str:
+    """列出够格晋升为技能的做法卡。
+
+    够格的条件：知识性质是「做法」、状态「生效中」、被验证有效（valid_count）达到 3 次、还没晋升过。
+    返回每张卡的路径、标题、有效次数、适用条件。晋升前用它确认有哪些候选。
+    """
+    store = _open_store()
+    candidates = [{"path": c.rel, "title": c.title, "valid_count": int(c.meta.get("valid_count") or 0),
+                   "applies_when": str(c.meta.get("applies_when") or "")}
+                  for c in store.promotion_candidates()]
+    return _payload({"candidates": candidates})
+
+
+@mcp.tool()
+def promote_skill(card: str) -> str:
+    """把一张够格的做法卡晋升为技能：生成 skills/<卡>/SKILL.md，并在卡上记 promoted_to。
+
+    这是不可逆的写入（会生成文件并提交 git）。调用前必须先得到用户的明确同意，
+    不要替用户擅自决定。不够格时会拒绝并说明缺什么（kind 不是做法、状态不是生效中、
+    有效次数不足 3、已晋升过）。可用 skills_promotable 先确认。
+    """
+    store = _open_store()
+    result = store.promote_to_skill(card)
+    return _payload({"ok": True, **result.as_dict()})
 
 
 def main() -> int:

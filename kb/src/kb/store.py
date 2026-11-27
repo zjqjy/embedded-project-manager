@@ -25,7 +25,7 @@ from urllib.parse import unquote
 
 from . import frontmatter as fm
 from . import gitutil
-from .card import DRIVE_RE, TITLE_RE, Card, canonical_status, card_filename, parse_attachments, read_card, relpath
+from .card import DRIVE_RE, TITLE_RE, Card, canonical_status, card_filename, parse_attachments, read_card, relpath, safe_filename
 from .checks import (
     Report,
     check_attachments,
@@ -42,6 +42,12 @@ SOURCE_MANUAL = "人工"
 SOURCE_CHAT = "对话快捕"
 SOURCE_PROPOSAL = "AI提议"
 SOURCE_REWRITE = "旧卡重写"
+
+# 做法卡晋升为技能的门槛：状态生效中、被验证有效达到这个次数。
+PROMOTE_MIN_VALID = 3
+SKILLS_DIRNAME = "skills"
+# 卡片里这些小节算「已知坑」，生成技能文件时单独归到「已知坑」一节。
+PITFALL_HINTS = ("坑", "注意")
 
 # 允许的状态变化。收件箱里的「提议」走 review --accept / --reject，不在这里。
 ALLOWED = {
@@ -696,3 +702,84 @@ class Store:
         card = self.resolve(ref)
         reports, _ = self._evaluate(draft_from_card(card), card_dir=card.path.parent, blocking_duplicates=True, exclude={card.rel})
         return reports
+
+    # ---------------------------------------------------------------- 晋升为技能
+
+    def promotion_blockers(self, card: Card) -> list[str]:
+        """这张卡离「够格晋升为技能」还差什么。全空表示够格。"""
+        reasons = []
+        kind = str(card.meta.get("kind") or "").strip()
+        status = self.status_of(card)
+        count = int(card.meta.get("valid_count") or 0)
+        if kind != HOWTO:
+            reasons.append(f"知识性质是「{kind or '未填写'}」，只有「做法」卡才能晋升")
+        if status != "生效中":
+            reasons.append(f"状态是「{status}」，要「生效中」才能晋升")
+        if count < PROMOTE_MIN_VALID:
+            reasons.append(f"被验证有效 {count} 次，不足 {PROMOTE_MIN_VALID} 次")
+        if card.meta.get("promoted_to"):
+            reasons.append(f"已经晋升过，技能在 {card.meta['promoted_to']}，不再重复生成")
+        return reasons
+
+    @fresh_view
+    def promotion_candidates(self) -> list[Card]:
+        """够格晋升为技能、还没晋升过的做法卡。"""
+        return [card for card in self.cards() if not self.promotion_blockers(card)]
+
+    @fresh_view
+    def promotion_count(self) -> int:
+        return len(self.promotion_candidates())
+
+    def _skill_text(self, card: Card) -> str:
+        """技能文件的内容，全部来自这张卡：适用条件、步骤、已知坑，一字不编。"""
+        applies = str(card.meta.get("applies_when") or "").strip()
+        when = applies or card.summary()
+        sections = self._split_sections(card.body_without_title())
+        pitfalls = [(head, text) for head, text in sections if any(hint in head for hint in PITFALL_HINTS)]
+        steps = card.body_without_title().rstrip()
+        if pitfalls:
+            kept = card.body_without_title()
+            for head, text in pitfalls:
+                kept = kept.replace(f"## {head}\n\n{text}".rstrip(), "").rstrip()
+            steps = kept.rstrip()
+        meta = {"name": safe_filename(card.title), "description": f"什么时候用：{when}"}
+        lines = [fm.render(meta), f"# {card.title}", "", "## 适用条件", "", when, "", "## 步骤", "", steps or "（这张卡没有写具体步骤。）"]
+        lines += ["", "## 已知坑", ""]
+        if pitfalls:
+            for head, text in pitfalls:
+                lines += [f"### {head}", "", text, ""]
+        else:
+            lines += ["这张卡里没有记录已知的坑。", ""]
+        lines += ["## 出处", "", f"做法卡：[[{card.path.stem}]]（{self.today.isoformat()} 晋升）", ""]
+        return "\n".join(lines)
+
+    @staticmethod
+    def _split_sections(body: str) -> list[tuple[str, str]]:
+        """把正文按二级标题切成（小节名，小节正文）。"""
+        out = []
+        for part in re.split(r"(?m)^##[ \t]+", body)[1:]:
+            head, _, text = part.partition("\n")
+            out.append((head.strip().rstrip("#").strip(), text.strip("\n")))
+        return out
+
+    @fresh_view
+    def promote_to_skill(self, ref: str) -> Result:
+        """把一张够格的做法卡生成技能文件，并在卡上记 promoted_to。
+
+        人明确点头后才调这个（命令行 kb skill / MCP promote_skill）。
+        """
+        card = self.resolve(ref)
+        blockers = self.promotion_blockers(card)
+        if blockers:
+            raise Invalid(f"「{card.title}」还不能晋升为技能：" + "；".join(blockers))
+        skill_rel = f"{SKILLS_DIRNAME}/{safe_filename(card.title)}/SKILL.md"
+        skill_path = self.vault / skill_rel
+        if skill_path.exists():
+            # 卡上没记 promoted_to 但文件已在：多半是手动建过或上次晋升没写完，不安全覆盖。
+            raise Invalid(f"技能文件已经存在：{skill_rel}。请先确认它是不是这张卡的技能，再手动处理")
+        self._write(skill_path, self._skill_text(card))
+        meta = dict(card.meta)
+        meta["promoted_to"] = skill_rel
+        meta["updated"] = self.today.isoformat()
+        self._write(card.path, fm.render(meta) + "\n" + card.body)
+        return Result(skill_rel, gitutil.commit(self.vault, [skill_path, card.path], f"把做法卡「{card.title}」晋升为技能"), [])

@@ -368,7 +368,9 @@ def cmd_status(args) -> int:
         f"待确认的提议：{counts['提议']} 条" + ("（kb review 看清单）" if counts["提议"] else ""),
     ]
     lines += _overview_hints(store)
-    data = {"vault": str(cfg.vault), "counts": counts}
+    promotion_ready = store.promotion_count()
+    lines.append(f"做法卡够格晋升为技能：{promotion_ready} 张" + ("（kb skills 看清单）" if promotion_ready else ""))
+    data = {"vault": str(cfg.vault), "counts": counts, "promotion_ready": promotion_ready}
     signals = Signals(cfg)
     repeated, gaps = signals.repeated(), signals.gaps()
     if repeated:
@@ -421,6 +423,30 @@ def cmd_gaps(args) -> int:
         text += "\n" + "\n".join(f"  {g['at'][:10]}  {g['q']}" for g in gaps)
         text += "\n补上答案后再搜一次会自动划掉，或用 kb gaps --resolve <问题>。"
     _emit(args, text, {"gaps": gaps})
+    return _OK
+
+
+def cmd_skills(args) -> int:
+    store, _ = _open_store(args)
+    cards = store.promotion_candidates()
+    data = []
+    lines = [f"够格晋升为技能的做法卡 {len(cards)} 张（kb skill <卡> 执行晋升）：" if cards
+             else "没有够格晋升为技能的做法卡（条件：做法卡、状态生效中、被验证有效 ≥3 次）。"]
+    for number, card in enumerate(cards, 1):
+        count = int(card.meta.get("valid_count") or 0)
+        applies = str(card.meta.get("applies_when") or "")
+        lines.append(f"{number}. {card.path.stem}  《{card.title}》  有效 {count} 次 · 适用：{applies}")
+        data.append({"n": number, "path": card.rel, "title": card.title,
+                     "valid_count": count, "applies_when": applies})
+    _emit(args, "\n".join(lines), {"candidates": data})
+    return _OK
+
+
+def cmd_skill(args) -> int:
+    store, _ = _open_store(args)
+    result = store.promote_to_skill(args.card)
+    _emit(args, f"已生成技能：{result.rel}{_tail(result.commit)}",
+          {"ok": True, **result.as_dict()})
     return _OK
 
 
@@ -490,6 +516,13 @@ def build_parser() -> argparse.ArgumentParser:
     valid.add_argument("card")
     valid.add_argument("--origin", help="出处，key=value,key=value")
     valid.set_defaults(func=_transition_cmd("valid"))
+
+    skills = sub.add_parser("skills", help="列出够格晋升为技能的做法卡（做法卡、生效中、被验证有效 ≥3 次）")
+    skills.set_defaults(func=cmd_skills)
+
+    skill = sub.add_parser("skill", help="把一张够格的做法卡生成技能文件（skills/<卡>/SKILL.md）")
+    skill.add_argument("card", help="够格晋升的做法卡的路径、文件名或标题")
+    skill.set_defaults(func=cmd_skill)
 
     check = sub.add_parser("check", help="对已有的卡跑四项检查，只读")
     check.add_argument("card")
