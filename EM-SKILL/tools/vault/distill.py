@@ -5,7 +5,7 @@
 用法:
   python distill.py --maybe      # 门控模式：距上次蒸馏 ≥ distill_min_hours 且有积压才跑（SessionStart hook 调）
   python distill.py --run        # 强制模式：sweep + 蒸馏 + 自维护（/em digest 调）
-  python distill.py --maintain   # 只跑自维护（归档冷卡/待确认积压 + 转正建议）
+  python distill.py --maintain   # 只跑自维护（归档待确认积压）
   python distill.py --dry        # 只组 prompt 打印前 2500 字，不调 AI 不落卡
 
 管线：sweep 多源增量入队 → 取队列（封顶）→ 书签±k 行回读 → headless AI 蒸馏
@@ -31,14 +31,11 @@ import triage  # noqa: E402
 HOME_EM = Path.home() / ".em"
 STATE_P = HOME_EM / "distill_state.json"
 LOG_P = HOME_EM / "distill.log"
-SUGGEST_P = HOME_EM / "promotion_suggestions.md"
-
 DEFAULTS = {
     "ai_cmd": "claude -p --model haiku",
     "ai_timeout_s": 300,
     "distill_min_hours": 6,
     "maintain_interval_h": 20,
-    "archive_min_days": 30,
     "backlog_days": 30,
     "queue_cap": 80,
     "window_k": 2,
@@ -424,10 +421,18 @@ def apply_actions(actions: list[dict], vault: Path) -> dict:
 # ---------------------------------------------------------------- 自维护
 
 def maintain(vault: Path, cfg: dict) -> dict:
+    """自维护。现在只剩一条：状态为「待确认」且积压满 backlog_days 的卡归档。
+
+    这里原来还有一条：按卡片上的 surfaced_count 把「从没被搜到」的快捕卡当冷卡归档，搜到 3 次的写转正建议。
+    那条去掉了，两个原因：
+    1. 它和用户定下的规则相反。旧快捕卡要留在原处当候选（它们是还在用的知识），不因为「没被搜到」被收走。
+    2. surfaced_count 已经没有程序再写了（检索不再回写卡片，信号由 kb 记在 vault 之外）。留着这条，
+       每张卡都会永远是 0，满 30 天就全被当成冷卡归档。
+    转正现在走 kb 的路：被验证有效满 3 次，由人执行 kb promote。
+    """
     today = dt.date.today()
-    arch_days = int(cfg["archive_min_days"])
     backlog_days = int(cfg["backlog_days"])
-    rep = {"archived_cold": 0, "archived_backlog": 0, "promotion": []}
+    rep = {"archived_backlog": 0}
     changed = False
     for p in capture.card_files(vault):
         meta = capture.read_meta(p)
@@ -443,26 +448,8 @@ def maintain(vault: Path, cfg: dict) -> dict:
             capture.archive_card(vault, p)
             rep["archived_backlog"] += 1
             changed = True
-        elif status == "快捕" and age >= arch_days:
-            sc = re.sub(r"\D", "", str(meta.get("surfaced_count", "0"))) or "0"
-            if int(sc) == 0:
-                capture.archive_card(vault, p)
-                rep["archived_cold"] += 1
-                changed = True
-            elif int(sc) >= 3:
-                t, _ = capture.read_card(p)
-                rep["promotion"].append(f"{t}（surfaced {sc} 次）")
-    if rep["promotion"]:
-        try:
-            SUGGEST_P.write_text(
-                "# 转正建议（AI 只建议，转不转人工定）\n\n"
-                + "\n".join("- " + s for s in rep["promotion"]) + "\n",
-                encoding="utf-8",
-            )
-        except Exception:
-            pass
     if changed:
-        capture.git_commit(vault, "AI: 自维护归档冷卡/待确认积压（S21）")
+        capture.git_commit(vault, "自维护归档待确认积压")
     return rep
 
 
@@ -513,7 +500,7 @@ def distill_once(vault: Path, cfg: dict, records: list[dict]) -> dict:
 
     rep = apply_actions([a for a in actions if isinstance(a, dict) and a.get("action") != "need_context"], vault)
     if rep["new"] + rep["updated"] > 0:
-        capture.git_commit(vault, f"AI: 自动蒸馏 {rep['new']} 新卡 / {rep['updated']} 更新（S21）")
+        capture.git_commit(vault, f"自动蒸馏：{rep['new']} 张新卡、{rep['updated']} 张更新")
     return rep
 
 

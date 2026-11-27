@@ -277,7 +277,7 @@ EM-SKILL自动识别项目使用的芯片型号，并建立知识库。
 | `/em vault status` | 连接状态 + 快捕卡统计 |
 | `/em vault briefing` | 近 7 天入库摘要（`/em rec` 自动附带） |
 | `/em note [标题]` | 对话知识入 `08_快捕/`（查重 + 落卡 + commit） |
-| `/em ask <问题>` | 检索 vault，命中快捕卡回写 `surfaced` |
+| `/em ask <问题>` | 检索 vault（只读，不回写、不提交） |
 
 ### 库结构
 

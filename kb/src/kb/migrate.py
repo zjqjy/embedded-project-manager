@@ -9,7 +9,8 @@
 - --archive-emv2   项目里的旧 .emv2/ 先整目录复制到 .em/history/emv2-<日期>/，核对副本完整
                    （文件集合与逐文件哈希都一致）之后才删除原目录；备份写不完整就报错退出，
                    原目录一个字节都不动。
-- --retire-scripts vault 里被 kb 取代的旧脚本和「宪法」逐个移到 vault 内 _retired/<日期>/
+- --retire-scripts vault 里被 kb 取代的旧脚本（在隐藏目录 .scripts/ 下，只认已列名的文件）
+                    和「宪法」逐个移到 vault 内 _retired/<日期>/
                    （移走，不是删），并写清单文件说明每个的去处；仍有效但没有程序去处的
                    规则单独列在清单里报告，不悄悄丢。
 
@@ -119,7 +120,10 @@ def backup_files(files: list[Path], backup_root: Path, vault: Path) -> int:
 # （08_快捕 是快捕区、01_日记 是日记、07_模板 是模板），不是知识领域。用错的值填满 domain
 # 比留空更有害：「--domain 快捕」会筛出一堆互不相关的卡，而真想按「嵌入式」筛反而一张都没有。
 # 所以只认这几个明确的知识领域，其余一律留空并报告，由人决定。
-DOMAIN_WHITELIST = frozenset({"嵌入式", "自媒体", "项目", "运维", "方法论"})
+# 「方法论」也拿掉了：它是体裁（讲方法的文章），不是知识领域——30_方法论/ 下有
+# 「阿里云服务器初始化」「Obsidian Git 同步指南」这类运维知识，给 34 张卡全贴上
+# 「方法论」和给 87 张卡贴「快捕」是同一类错。
+DOMAIN_WHITELIST = frozenset({"嵌入式", "自媒体", "项目", "运维"})
 
 # 去掉开头数字和分隔符：「10_嵌入式」→「嵌入式」。
 _TOP_DIR_STRIP_RE = re.compile(r"^\d+\s*[_\-、.．]?\s*")
@@ -251,10 +255,26 @@ def archive_emv2(project: Path, backup_root: Path | None, apply: bool) -> dict:
 
 # ---------------------------------------------------------------- (d) 旧脚本与宪法
 
+# 旧脚本现在都在 vault 的隐藏目录 .scripts/ 下；只在这个目录里找已列名的旧脚本，
+# 其余隐藏目录（.obsidian/、.git/ 等）绝不碰。
+SCRIPTS_DIR = ".scripts"
+
+
 def plan_retire(vault: Path) -> tuple[list[Path], list[Path]]:
-    """找出该退位的脚本和宪法文件：(脚本, 宪法)。已在 _retired 或隐藏目录里的不算。"""
+    """找出该退位的脚本和宪法文件：(脚本, 宪法)。
+
+    旧脚本只在 vault/.scripts/ 下按 RETIRED_SCRIPTS 已列名的文件找（真实 vault 里
+    旧脚本都挪进了这个隐藏目录）；散落在可见目录里的同名旧脚本也仍算数。
+    已在 _retired 或其他隐藏目录里的不算。宪法找法不变。
+    """
     scripts: list[Path] = []
     constitutions: list[Path] = []
+    scripts_dir = vault / SCRIPTS_DIR
+    if scripts_dir.is_dir():
+        for name in sorted(RETIRED_SCRIPTS):
+            path = scripts_dir / name
+            if path.is_file():
+                scripts.append(path)
     for path in sorted(vault.rglob("*")):
         if not path.is_file():
             continue
@@ -294,10 +314,17 @@ def retire_scripts(vault: Path, backup_root: Path | None, apply: bool) -> dict:
     scripts, constitutions = plan_retire(vault)
     dated = vault / "_retired" / today().isoformat()
     manifest_rel = dated / "清单.md"
+    scripts_dir = vault / SCRIPTS_DIR
+    found_in_scripts_dir = [p for p in scripts if p.parent.name == SCRIPTS_DIR]
+    note: str | None = None
+    if scripts_dir.is_dir() and not found_in_scripts_dir:
+        note = f"{SCRIPTS_DIR}/ 目录存在，但里面没有要退位的旧脚本"
     if not apply:
         plan = [f"移到 {dated.relative_to(vault).as_posix()}/：{p.relative_to(vault).as_posix()}"
                 for p in (*scripts, *constitutions)]
-        return {"plan": plan, "manifest": manifest_rel.as_posix() if plan else None}
+        if note:
+            plan.append(note)
+        return {"plan": plan, "manifest": manifest_rel.as_posix() if (scripts or constitutions) else None}
     moved: list[dict] = []
     still_valid: list[str] = []
     if scripts or constitutions:
@@ -342,10 +369,18 @@ def retire_scripts(vault: Path, backup_root: Path | None, apply: bool) -> dict:
     if still_valid:
         lines += ["", "## 仍有效但没有程序去处的规则（列出来备查，没有悄悄丢）"]
         lines += [f"- {rule}" for rule in still_valid]
-    manifest_rel.parent.mkdir(parents=True, exist_ok=True)
-    manifest_rel.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
-    return {"moved": moved, "manifest": manifest_rel.as_posix(),
-            "ai_prefix_leftovers": leftovers, "still_valid": still_valid}
+    if moved or leftovers or still_valid:
+        manifest_rel.parent.mkdir(parents=True, exist_ok=True)
+        manifest_rel.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+        manifest = manifest_rel.as_posix()
+    else:
+        # 什么都没移、也没有要报告的旧规定：不写空清单，只在输出里如实说明。
+        manifest = None
+    result: dict = {"moved": moved, "manifest": manifest,
+                    "ai_prefix_leftovers": leftovers, "still_valid": still_valid}
+    if note:
+        result["notes"] = [note]
+    return result
 
 
 # ---------------------------------------------------------------- 入口
@@ -438,6 +473,8 @@ def run(vault: Path, project: Path | None, items: list[str], apply: bool) -> int
                 lines.append(f"  移走：{item['from']} → {item['to']}")
             for rel in result.get("ai_prefix_leftovers", []):
                 lines.append(f"  仍带「AI 前缀」旧规定，需人工改：{rel}")
+            for text in result.get("notes", []):
+                lines.append(f"  {text}")
             for rule in result.get("still_valid", []):
                 lines.append(f"  仍有效无程序去处的规则：{rule}")
             if result.get("manifest"):

@@ -273,7 +273,7 @@ def main() -> None:
     p = write_card(vault, a.title, body, tags, a.status, a.source)
     h = None
     if not a.no_commit:
-        h = git_commit(vault, f"AI: 快捕 {a.title}" + ("（待确认）" if a.status == "待确认" else ""))
+        h = git_commit(vault, f"快捕：{a.title}" + ("（待确认）" if a.status == "待确认" else ""))
     out(json.dumps({"card": str(p.relative_to(vault)), "commit": h}, ensure_ascii=False))
     out(f"✅ 已落卡 {CAPTURE_DIR}/{p.name}" + (f"（commit {h}）" if h else "（未 commit）"))
 

@@ -45,7 +45,8 @@ AGENTS_TEMPLATE = """# 知识库宪法（EM-SKILL 生成）
 - 写前查重：有相似卡时 AI 给三个选择——新建 / 更新旧卡 / 追加进旧卡
 
 ### 9.2 转正
-- `surfaced_count` 是转正信号：被 `/em ask` 命中的次数越多，越值得转正
+- 转正判定由知识库核心 kb 的三道门（kb propose / kb review / kb valid）负责；
+  「被搜到几次」的信号记在 vault 之外的本地信号库里，检索不回写卡片、不产生提交
 - 转正 = 人工把卡片内容并入主题笔记，状态改 `已归档`；AI 不擅自转正或删卡
 
 ### 9.3 检索（/em ask）
@@ -53,10 +54,10 @@ AGENTS_TEMPLATE = """# 知识库宪法（EM-SKILL 生成）
 - 检索范围 = `~/.em/config.json` 的 `vault_dirs`（init 时自动探测顶层目录）
   - 新增顶层目录后重跑 `/em vault init <本目录>` 刷新
   - `06_归档/`、点目录、node_modules 不参与检索
-- 命中快捕卡自动回写 `surfaced_count` / `last_surfaced` 并 commit
+- 检索是只读的：不回写卡片、不做 git commit（弄脏历史的旧做法已废弃）
 
 ### 9.4 归属
-- vault 是用户资产：AI 只新增 `08_快捕/` 卡片、只改 surfaced 字段
+- vault 是用户资产：AI 只新增 `08_快捕/` 卡片
 - 不删改其他笔记；需要整理时先征得用户同意
 """
 

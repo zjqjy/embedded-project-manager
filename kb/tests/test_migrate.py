@@ -93,7 +93,7 @@ def test_domains_whitelist_real_layout(plain_vault: Path):
     v = plain_vault
     cases = {
         "08_快捕/a.md": None,
-        "30_方法论/b.md": "方法论",
+        "30_方法论/b.md": None,  # 方法论是体裁不是领域，留空
         "10_嵌入式/c.md": "嵌入式",
         "10_嵌入式/esp32/d.md": "嵌入式",
         "01_日记/e.md": None,
@@ -215,6 +215,43 @@ def test_retire_scripts_moves_and_manifest(plain_vault: Path, monkeypatch):
     assert "audit_vault.py" in manifest and "kb check" in manifest
     assert "提交信息用平常的话写" in manifest
     assert "宪法.md" in manifest
+
+
+def test_retire_scripts_finds_hidden_scripts_dir(plain_vault: Path):
+    """真实 vault 里旧脚本在隐藏目录 .scripts/ 下：已列名的被移走，.obsidian/ 一个字不动。"""
+    v = plain_vault
+    scripts = v / ".scripts"
+    scripts.mkdir()
+    (scripts / "audit_vault.py").write_text("# old\n", encoding="utf-8")
+    (scripts / "daily_archive.ps1").write_text("# old\n", encoding="utf-8")
+    (scripts / "not_listed.py").write_text("# keep\n", encoding="utf-8")  # 未列名的不动
+    obsidian = v / ".obsidian"
+    obsidian.mkdir()
+    (obsidian / "app.json").write_text("{}", encoding="utf-8")
+    config.init(v, index_dirs=["08_快捕"])
+
+    code, out, _ = run(v, "migrate", "--retire-scripts", "--apply")
+    assert code == 0, out
+    retired = v / "_retired" / TODAY
+    assert (retired / "audit_vault.py").read_text(encoding="utf-8") == "# old\n"
+    assert (retired / "daily_archive.ps1").read_text(encoding="utf-8") == "# old\n"
+    assert not (scripts / "audit_vault.py").exists()
+    # 未列名的脚本和 .obsidian/ 里的文件一个都没动
+    assert (scripts / "not_listed.py").read_text(encoding="utf-8") == "# keep\n"
+    assert (obsidian / "app.json").read_text(encoding="utf-8") == "{}"
+    manifest = (retired / "清单.md").read_text(encoding="utf-8")
+    assert ".scripts/audit_vault.py" in manifest
+
+
+def test_retire_scripts_reports_empty_hidden_scripts_dir(plain_vault: Path):
+    """「.scripts/ 下没有」要如实报告，不能静默。"""
+    v = plain_vault
+    (v / ".scripts").mkdir()
+    config.init(v, index_dirs=["08_快捕"])
+    code, out, _ = run(v, "migrate", "--retire-scripts", "--apply")
+    assert code == 0, out
+    assert ".scripts" in out and "没有要退位的旧脚本" in out
+    assert not (v / "_retired" / TODAY / "清单.md").exists()
 
 
 def test_retire_dry_run_writes_nothing(plain_vault: Path):

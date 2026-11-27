@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""search.py — vault 检索 + surfaced 回写 + 近 7 天入库摘要（S1-D，宪法 §9.3）
+"""search.py — vault 检索 + 近 7 天入库摘要（S1-D）
 
 用法:
-  python search.py query "问题" [--limit 5] [--surface-top 3] [--dirs 10_嵌入式,20_自媒体,30_方法论,08_快捕]
+  python search.py query "问题" [--limit 5] [--dirs 10_嵌入式,20_自媒体,30_方法论,08_快捕]
   python search.py briefing        # 近 7 天入库摘要（/em rec 时可附带）
 
 检索 = 关键词/二元组计分（标题×3、tags×2、正文×1），纯本地无索引服务。
---surface-top N：命中前 N 张快捕卡回写 surfaced_count/last_surfaced——转正信号在此产生。
+检索是只读的：不回写卡片、不做 git commit。「被搜到几次」的信号由 kb 记在
+vault 之外的本地信号库里（与知识库核心 kb 的设计一致），旧工具不再产生提交弄脏历史。
 """
 import argparse
 import datetime as dt
@@ -63,43 +64,6 @@ def parse_fm(text: str) -> dict:
                 k, _, v = line.partition(":")
                 fm[k.strip()] = v.split("#")[0].strip()  # 去行内注释
     return fm
-
-
-def bump_surface(vault: Path, rel: str) -> bool:
-    p = vault / rel
-    try:
-        text = p.read_text(encoding="utf-8")
-    except Exception:
-        return False
-    fm = re.match(r"^---\n(.*?)\n---\n", text, re.S)
-    if not fm or "surfaced_count" not in fm.group(1):
-        return False
-    today = dt.date.today().isoformat()
-    head = fm.group(1)
-    head = re.sub(r"^surfaced_count:\s*(\d+)", lambda m: f"surfaced_count: {int(m.group(1)) + 1}", head, flags=re.M)
-    head = re.sub(r"^last_surfaced:.*$", f"last_surfaced: {today}", head, flags=re.M)
-    p.write_text(text.replace(fm.group(0), f"---\n{head}\n---\n", 1), encoding="utf-8")
-    return True
-
-
-def git_commit(vault: Path, msg: str) -> str | None:
-    try:
-        # vault 必须是仓库根：选在父仓库子目录时，避免 add -A 波及无关改动
-        top = subprocess.run(
-            ["git", "-C", str(vault), "rev-parse", "--show-toplevel"],
-            capture_output=True, text=True, encoding="utf-8", errors="replace",
-        )
-        if top.returncode != 0 or Path(top.stdout.strip()).resolve() != vault.resolve():
-            return None
-        subprocess.run(["git", "-C", str(vault), "add", "-A"], check=True, capture_output=True)
-        r = subprocess.run(["git", "-C", str(vault), "commit", "-m", msg],
-                           capture_output=True, text=True, encoding="utf-8", errors="replace")
-        if r.returncode == 0:
-            return subprocess.run(["git", "-C", str(vault), "rev-parse", "--short", "HEAD"],
-                                  capture_output=True, text=True).stdout.strip()
-    except Exception:
-        pass
-    return None
 
 
 def score_one(vault: Path, q: str, dirs: list[str]) -> dict[str, dict]:
@@ -158,8 +122,8 @@ def score_one(vault: Path, q: str, dirs: list[str]) -> dict[str, dict]:
     return scored
 
 
-def do_query(vault: Path, q: str, expand: str, limit: int, surface_top: int, dirs: list[str]) -> None:
-    """AI 中介检索（S21-E）：AI 拆多组变体 → 本地逐组计分 → 合并（多变体独立命中加分）→ surfaced 回写一次"""
+def do_query(vault: Path, q: str, expand: str, limit: int, dirs: list[str]) -> None:
+    """AI 中介检索（S21-E）：AI 拆多组变体 → 本地逐组计分 → 合并（多变体独立命中加分）。只读，不回写不提交。"""
     variants = [q] + [x.strip() for x in (expand or "").split(",") if x.strip()]
     merged: dict[str, dict] = {}
     for query in variants:
@@ -179,13 +143,6 @@ def do_query(vault: Path, q: str, expand: str, limit: int, surface_top: int, dir
     ranked = sorted(merged.values(), key=lambda x: -x["score"])
     results = ranked[:limit]
     out(json.dumps({"query": q, "variants": variants, "results": results}, ensure_ascii=False, indent=1))
-    if surface_top and results:
-        n = 0
-        for r in results[:surface_top]:
-            if bump_surface(vault, r["path"]):
-                n += 1
-        h = git_commit(vault, f"AI: surfaced 回写 {n} 卡（/em ask）") if n else None
-        out(f"✍️ surfaced 回写 {n} 张" + (f"（commit {h}）" if h else ""))
 
 
 def do_briefing(vault: Path) -> None:
@@ -228,7 +185,6 @@ def main() -> None:
     q.add_argument("text")
     q.add_argument("--expand", default="", help="逗号分隔的检索变体（AI 拆词）：英文/同义/相关术语，多变体独立命中加分")
     q.add_argument("--limit", type=int, default=5)
-    q.add_argument("--surface-top", type=int, default=3)
     q.add_argument("--dirs", default=None, help="逗号分隔；默认读配置 vault_dirs")
     sub.add_parser("briefing")
     a = ap.parse_args()
@@ -236,7 +192,7 @@ def main() -> None:
     if a.cmd == "briefing":
         do_briefing(vault)
     else:
-        do_query(vault, a.text, a.expand, a.limit, a.surface_top, resolve_dirs(a.dirs))
+        do_query(vault, a.text, a.expand, a.limit, resolve_dirs(a.dirs))
 
 
 if __name__ == "__main__":

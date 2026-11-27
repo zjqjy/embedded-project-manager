@@ -36,7 +36,7 @@
 知识库（可选，无需 Obsidian）:
   vault init [路径] / vault connect <路径> / vault status / vault briefing
   note [标题]        对话知识入 08_快捕/
-  ask <问题>         检索 vault（命中回写 surfaced）
+  ask <问题>         检索 vault（只读，不回写不提交）
 
 插件命令（lazy-load）:
   initem / build / flash / serial   嵌入式
