@@ -329,6 +329,38 @@ def _find_card_by_title(vault: Path, title: str) -> Path | None:
     return best if best and best_score >= max(3, len(qt) // 2) else None
 
 
+# ---------------------------------------------------------------- 写入（S23-F：先走 kb propose，失败回退旧快捕）
+
+# 蒸馏卡型 → kb 知识性质。domain 蒸馏产物里没有，统一落「通用」；AI 输出带 domain 时用它的。
+_CT_KIND = {"踩坑排查": "案例", "决策结论": "事实", "速查": "参考", "how-to": "做法", "过程跟踪": "案例"}
+
+
+def kb_propose(vault: Path, title: str, body: str, tags: list, card_type: str, related=None) -> bool:
+    """把蒸馏结果写成一条 kb 提议（.kb/inbox，等 kb review 批量确认）。
+
+    kb 未安装 / vault 未初始化 / 检查没过 → 返回 False，由调用方回退旧的快捕落卡，不丢内容。
+    """
+    try:
+        from kb import config as kb_config
+        from kb import store as kb_store
+    except ImportError:
+        return False
+    try:
+        cfg = kb_config.load(vault)
+        if not cfg.initialized:
+            return False
+        draft = kb_store.Draft(
+            title=title, body=body, kind=_CT_KIND.get(card_type, "案例"), domain="通用",
+            tags=list(tags), source="自动蒸馏", origin={"project": "对话蒸馏"},
+            related=[t for t in (related or []) if t],
+        )
+        kb_store.Store(cfg).propose(draft, kb_store.Flags())
+        return True
+    except Exception as e:
+        log(f"kb propose 失败，回退快捕: {e}")
+        return False
+
+
 def apply_actions(actions: list[dict], vault: Path) -> dict:
     rep = {"new": 0, "updated": 0, "none": 0, "dup_skip": 0, "invalid": 0}
     skip = int(cfg_all()["dedup_skip_score"])
@@ -361,8 +393,9 @@ def apply_actions(actions: list[dict], vault: Path) -> dict:
             files = [f for f in (a.get("files") or []) if f][:6]
             if files:
                 extra["files"] = files
-            capture.write_card(vault, title, full_body, tags, "快捕", "自动蒸馏", extra,
-                               related=[t for t in (a.get("related") or []) if t][:4])
+            related = [t for t in (a.get("related") or []) if t][:4]
+            if not kb_propose(vault, title, full_body, tags, ct, related):
+                capture.write_card(vault, title, full_body, tags, "快捕", "自动蒸馏", extra, related=related)
             rep["new"] += 1
             log(f"NEW: {title}（{ct}）")
         elif act == "UPDATE":
@@ -377,8 +410,9 @@ def apply_actions(actions: list[dict], vault: Path) -> dict:
             else:  # 找不到旧卡 → 降级为过程跟踪新卡
                 title = mt or (a.get("title") or "").strip() or "过程跟踪"
                 tags = [t for t in (a.get("tags") or []) if t][:6] or ["过程跟踪"]
-                capture.write_card(vault, title, body, tags, "快捕", "自动蒸馏",
-                                   {"card_type": "过程跟踪"})
+                if not kb_propose(vault, title, body, tags, "过程跟踪"):
+                    capture.write_card(vault, title, body, tags, "快捕", "自动蒸馏",
+                                       {"card_type": "过程跟踪"})
                 rep["new"] += 1
         elif act == "need_context":
             rep["invalid"] += 1  # 二轮后仍要上下文 → 视为无效

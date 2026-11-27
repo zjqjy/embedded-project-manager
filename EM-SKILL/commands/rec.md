@@ -19,14 +19,15 @@
      ```
      这是硬闸门不是建议；检查时只读行数，不展开全文
 3. **【最小加载】** 读 `state.md` + `project.json`；旧版项目（无 state.md）回退读 `memory-log.md` 前 ~30 行，并提示 `/em migrate-state`
-4. **【嵌入式插件】** `project.json.type == "embedded"` → 提示 `plugins/embedded/PLUGIN.md`（仅文件名，不展开）
-5. **【摘要】** 输出 5 行内恢复摘要；`journal.md` >500 行 → 提示 `/em arch` 截出
-6. **【vault briefing（可选）】** 已配置 vault 时附带一行：
+4. **【知识检索（S23-F）】** 用 `kb search "<项目名> <当前步骤关键词>"` 检索相关卡；把命中的小节正文（含「候选」卡的未转正提示）并入恢复摘要给 AI；kb 不可用或库未初始化 → 静默跳过，不报错
+5. **【嵌入式插件】** `project.json.type == "embedded"` → 提示 `plugins/embedded/PLUGIN.md`（仅文件名，不展开）
+6. **【摘要】** 输出 5 行内恢复摘要；`journal.md` >500 行 → 提示 `/em arch` 截出
+7. **【vault briefing（可选）】** 已配置 vault 时附带一行：
    ```bash
    python "<SKILL_DIR>/tools/vault/search.py" briefing
    ```
    「近 7 天入库 N 张（快捕 a / 待确认 b）」；未配置则静默跳过
-7. **【交互】** 提示下一步可选动作；用户问详情再读详情文件
+8. **【交互】** 提示下一步可选动作；用户问详情再读详情文件
 
 ## 摘要格式
 ```

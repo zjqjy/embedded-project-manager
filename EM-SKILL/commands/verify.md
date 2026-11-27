@@ -20,7 +20,12 @@
 3. **【生成 HVR】** 写 `<STATE_DIR>/features/S<N>-<slug>/hvr.md`（同步骤多份 → hvr-2.md）。模板按 type 选：general → `templates/hvr-template.md`；embedded → `plugins/embedded/templates/hvr-template-embedded.md`（含「嵌入式执行记录」段）。流程细则：`workflows/hvr-workflow.md`
 4. **【嵌入式注入】** type == embedded → 加载 verify-embedded 执行三连，结果记入 HVR「嵌入式执行记录」段
 5. **【输出验证清单】** 列出待用户确认的检查点
-6. **【提议 commit】** 见下
+6. **【知识回写（S23-F）】** 验证通过（用户确认）时，对本次用到的每张卡执行
+   ```bash
+   kb valid <卡> --origin "project=<项目名>,step=S<N>"
+   ```
+   这是「用过且有效」信号的唯一来源：不做这一步，卡的有效次数不涨，永远不会转正；kb 不可用则列出漏掉的卡提醒下次补
+7. **【提议 commit】** 见下
 
 ## commit 提议（S10-D）
 HVR 完成后 AI **不直接 commit**，输出提议：建议 message（`[S<N>] feat|fix|docs: …`，subject ≤50 字符）+ 待提交文件清单，等用户确认。

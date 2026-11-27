@@ -18,17 +18,16 @@
    - **成文卡**（教程/部署/多坑复盘——第三人要照着做的）：完整成文禁止电报体：背景与效果 → 前提清单 → 分步操作（做什么/为什么/预期输出/失败怎么办）→ 分端差异 → 链接速查；踩坑按现象→原因→解决三段式
    - 超 150 行 → 完整文档落 `30_方法论/`，快捕卡写骨架 + `[[双链]]` 指向
    - 口诀：第三人要不要「照着做」？要 → 成文卡；只是「知道了」→ 轻量快捕
-2. **【查重】** `python "<SKILL_DIR>/tools/vault/capture.py" check --title "<标题>"`；有相似（top3）→ 用户选：A 新建 / B 改写旧卡 / C 追加进旧卡；B/C 直接改旧卡并 commit
-3. **【落卡】**
+2. **【查重】** `kb search "<标题>"`；有相近卡 → 用户选：A 新建 / B `kb note --update <旧卡>` 改写旧卡 / C `kb note --supersede <旧卡>` 重写旧卡
+3. **【落卡】** 把标题、正文、`kind`、`domain`、`tags` 写进一个 UTF-8 的 JSON 文件，**必带出处** `"origin": {"project": "<项目名>", "step": "S<N>"}`（出处回链）：
    ```bash
-   python "<SKILL_DIR>/tools/vault/capture.py" write \
-     --title "<标题>" --body-file <临时文件> --tags "<可选>" --status 快捕 --source 对话快捕
+   kb note --in <草稿.json>
    ```
-   脚本自动生成 frontmatter → 写 `08_快捕/YYYY-MM-DD_<标题>.md` → git commit
+   程序自动过检查、落候选卡、git commit。kb 不可用或库未初始化 → 回退旧流程（`tools/vault/capture.py` check + write，落 08_快捕）
 4. **【报告】** 一行：卡路径 + commit 短码。目标 ≤10 秒完成，不做多余展开
 
 ## AI 主动提议（软约定）
-出现明显值得入库的产出且用户没提时，可一句话提议（「这个坑要不要入库？建议卡：《X》」）；同话题只提一次。主机制是自动管线（见 `commands/digest.md`）。
+出现明显值得入库的产出且用户没提时：`kb propose --in <草稿.json>`（同样带 origin），然后请用户 `kb review` 批量点头；同话题只提一次。
 
 ## 相关文件
 - `tools/vault/capture.py` / `tools/vault/em_config.py` / vault 宪法 §九

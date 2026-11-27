@@ -18,6 +18,8 @@ from . import config, gitutil
 from .checks import Report, format_reports, summarize
 from .config import DEFAULT_CARDS_DIR
 from .gitutil import GitError
+from . import migrate
+from .migrate import MigrateError
 from .search import Search, chunks_of
 from .signals import Signals
 from .store import Blocked, Draft, Flags, Invalid, Store
@@ -407,6 +409,15 @@ def _overview_hints(store: Store) -> list[str]:
     return out
 
 
+def cmd_migrate(args) -> int:
+    items = [name for name, flag in (("domains", args.domains), ("upgrade-em", args.upgrade_em),
+                                     ("archive-emv2", args.archive_emv2), ("retire-scripts", args.retire_scripts)) if flag]
+    vault = config.find_vault(args.vault)
+    if vault is None:
+        raise Invalid("找不到 vault：用 --vault 指定目录，或设置环境变量 KB_VAULT")
+    return migrate.run(vault, args.project, items, apply=args.apply)
+
+
 def cmd_gaps(args) -> int:
     store, _ = _open_store(args)
     signals = Signals(store.cfg)
@@ -448,6 +459,13 @@ def cmd_skill(args) -> int:
     _emit(args, f"已生成技能：{result.rel}{_tail(result.commit)}",
           {"ok": True, **result.as_dict()})
     return _OK
+
+
+def cmd_install(args) -> int:
+    from .install import run as install_run
+    code, lines, data = install_run(args)
+    _emit(args, "\n".join(lines), data)
+    return code
 
 
 # ---------------------------------------------------------------- 入口
@@ -536,6 +554,20 @@ def build_parser() -> argparse.ArgumentParser:
     gaps.add_argument("--resolve", metavar="问题", help="这个问题已经有了答案，从清单里划掉")
     gaps.set_defaults(func=cmd_gaps)
 
+    migrate_p = sub.add_parser("migrate", help="存量迁移与清理（S23-G）：默认 dry-run，--apply 才真做")
+    migrate_p.add_argument("--domains", action="store_true", help="给旧卡补上缺失的 domain（从一级目录名推断）")
+    migrate_p.add_argument("--upgrade-em", dest="upgrade_em", action="store_true", help="升级项目的 .em/（复用 emstate.py doctor）")
+    migrate_p.add_argument("--archive-emv2", dest="archive_emv2", action="store_true", help="项目 .emv2/ 复制到 .em/history/ 核对后删除")
+    migrate_p.add_argument("--retire-scripts", dest="retire_scripts", action="store_true", help="vault 里被取代的旧脚本与宪法移到 _retired/")
+    migrate_p.add_argument("--project", metavar="DIR", help="项目根目录（--upgrade-em 和 --archive-emv2 需要）")
+    migrate_p.add_argument("--apply", action="store_true", help="真做（默认 dry-run 只报告；真做前先备份到 .kb/migrate-backup/）")
+    migrate_p.set_defaults(func=cmd_migrate)
+
+    install = sub.add_parser("install", help="装好 kb 并给各平台分发薄说明与 MCP 配置（默认 dry-run，--apply 才动文件）")
+    from .install import add_arguments as _install_args
+    _install_args(install)
+    install.set_defaults(func=cmd_install)
+
     # 让全局选项也能写在子命令后面。子命令上的默认值用 SUPPRESS：没给时这个属性
     # 根本不出现，主命令的值得以保留；给了就正常覆盖。不需要事后合并。
     for child in sub.choices.values():
@@ -551,7 +583,7 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         return args.func(args)
-    except (Invalid, config.ConfigError, GitError) as exc:
+    except (Invalid, config.ConfigError, GitError, MigrateError) as exc:
         print(f"错误：{exc}", file=sys.stderr)
         if "找不到 vault" in str(exc):
             print('用法：kb --vault <目录> <命令>；或设置环境变量 KB_VAULT', file=sys.stderr)

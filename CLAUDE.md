@@ -129,3 +129,4 @@ diff -r "<PROJECT_ROOT>/EM-SKILL/commands/" \
 - **[2026-09-07]** 新增 `/em pro` 命令 — 跨设备上报 EM-SKILL 插件问题到管家项目 `problem-log.md > 跨项目问题记录 (EM-SKILL)` 段
 - **[2026-09-07]** 项目多设备开发：所有文档 / 脚本 / 命令改用占位符（`<PROJECT_ROOT>` / `<INSTALL_ROOT>`），不写死绝对路径
 - **[2026-10-30]** 关联本机知识库 vault：vault 路径只存各机全局配置 `~/.em/config.json`（`/em vault connect` 设置），仓内不写死路径；`/em note` `/em ask` 会话知识直接入 vault 快捕区
+- **[2026-11-27]** 知识库核心 kb 接管了 vault 的旧脚本（体检、双链修复、生命周期扫描、定时归档等，迁移走 `kb migrate`）；提交信息一律用平常的话写（不带 AI 前缀、不带工具名）
