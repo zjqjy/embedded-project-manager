@@ -17,10 +17,12 @@ class GitError(Exception):
 
 
 def _git(vault: Path, *args: str) -> subprocess.CompletedProcess:
+    # stdin 接到 DEVNULL：作为 MCP server 运行时，标准输入是协议管道，
+    # git（msys）会因为它挂住；git 的这些子命令都不读 stdin，接空是安全的。
     return subprocess.run(
         ["git", "-C", str(vault), *args],
         capture_output=True, text=True, encoding="utf-8", errors="replace",
-        creationflags=_NO_WINDOW,
+        creationflags=_NO_WINDOW, stdin=subprocess.DEVNULL,
     )
 
 

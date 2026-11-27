@@ -17,6 +17,7 @@ dev = ["pytest>=8.0"]
 
 [project.scripts]
 kb = "kb.cli:main"
+kb-mcp = "kb.mcp_server:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

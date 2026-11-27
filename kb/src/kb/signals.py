@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
 import re
 import time
 from pathlib import Path
@@ -37,7 +38,9 @@ class Signals:
 
     @staticmethod
     def _default_root() -> Path:
-        return Path.home() / ".kb" / "signals"
+        # 环境变量 KB_SIGNALS_DIR：测试和嵌入方用它把信号挪到别处，别和真实的 ~/.kb 混在一起
+        override = os.environ.get("KB_SIGNALS_DIR", "").strip()
+        return Path(override) if override else Path.home() / ".kb" / "signals"
 
     def _load(self) -> dict:
         if self._data is None:
