@@ -27,6 +27,17 @@ SKILL_NAME = "kb"
 # 四个平台的技能根目录（主目录下的名字）。目录结构一致：<根>/skills/<技能名>/SKILL.md
 PLATFORMS = {"claude": ".claude", "zcode": ".zcode", "codex": ".codex", "gemini": ".gemini"}
 
+
+def claude_user_config(root: Path) -> Path:
+    """Claude Code 的用户级配置：和 .claude/ 并列的 <主目录>/.claude.json。
+
+    注意文件名带点。不是 ~/.claude/ 里的文件，也不是不带点的 claude.json。
+    从 root 反推而不是直接取 Path.home()：测试会把 root 指到临时目录，
+    配置路径必须跟着走，否则测试会写到真实的 ~/.claude.json。
+    清单和真正写入都用这一个函数，免得清单说一个地方、实际写到另一个地方。
+    """
+    return root.parent / ".claude.json"
+
 THIN_SKILL_MD = f"""---
 name: {SKILL_NAME}
 description: 本机知识库（Markdown 知识卡）。检索先于记忆：答问题、恢复项目、动手之前先搜库。
@@ -173,7 +184,7 @@ def run(args) -> tuple[int, list[str], dict]:
         elif name == "gemini":
             actions.append(f"把 mcpServers.{SKILL_NAME} 合并进 {root / 'settings.json'}（只动 kb 那项，改前备份）")
         elif name == "claude":
-            actions.append(f"把 mcpServers.{SKILL_NAME} 合并进 {root.parent / 'claude.json'}"
+            actions.append(f"把 mcpServers.{SKILL_NAME} 合并进 {claude_user_config(root)}"
                            "（Claude Code 用户级 MCP 配置；只动 kb 那项，改前备份）")
         else:  # zcode
             actions.append("MCP 配置：不写（格式未查证），见下方「还差什么」")
@@ -206,7 +217,7 @@ def run(args) -> tuple[int, list[str], dict]:
             _merge_json_server(cfg_path)
             lines.append(f"  · 已合并 MCP 配置：{cfg_path}")
         elif name == "claude":
-            cfg_path = root.parent / "claude.json"
+            cfg_path = claude_user_config(root)
             if cfg_path.exists():
                 lines.append(f"  · 已备份 → {_backup(cfg_path)}")
             _merge_json_server(cfg_path)

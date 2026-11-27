@@ -49,8 +49,11 @@ def test_apply_writes_everything(tmp_path):
         assert skill.is_file(), f"{name} 的薄说明没写到位"
         assert "kb search" in skill.read_text(encoding="utf-8")
 
-    claude_json = json.loads((base / "claude.json").read_text(encoding="utf-8"))
+    # Claude Code 的用户级配置是 <主目录>/.claude.json：带点，和 .claude/ 并列。
+    # 不带点的 claude.json 它不会读，写了等于没写。
+    claude_json = json.loads((base / ".claude.json").read_text(encoding="utf-8"))
     assert claude_json["mcpServers"]["kb"] == {"command": "kb-mcp", "args": []}
+    assert (base / "claude.json").exists() is False, "写到了不带点的 claude.json：Claude Code 不读那个文件"
 
     gemini = json.loads(gemini_settings.read_text(encoding="utf-8"))
     assert gemini["theme"] == "dark" and gemini["mcpServers"]["other"]["command"] == "x"
@@ -84,3 +87,21 @@ def test_reports_old_em_skill_without_deleting(tmp_path):
     assert code == 0
     assert "EM-SKILL" in text and "不删" in text
     assert (old / "SKILL.md").is_file(), "旧安装副本必须原样保留"
+
+
+def test_claude_mcp_config_goes_to_the_dotted_file_next_to_the_claude_dir(tmp_path):
+    """这个路径错过一次：写成了不带点的 claude.json，Claude Code 不读它，测试也照着错的写，所以没抓到。"""
+    from kb.install import claude_user_config
+
+    base = tmp_path / "home"
+    root = base / ".claude"
+    config = claude_user_config(root)
+    assert config.name == ".claude.json", "文件名必须带点"
+    assert config.parent == base and config.parent / ".claude" == root, "和 .claude/ 目录并列在主目录下"
+    assert config.is_relative_to(base), "路径必须跟着 root 走，不能指到真实的主目录"
+
+    # dry-run 清单里报的路径，和 --apply 真正写的路径，是同一个
+    _, text = run_install("--root-base", str(base))
+    assert str(config) in text and "claude.json" not in text.replace(".claude.json", "")
+    run_install("--apply", "--root-base", str(base))
+    assert config.is_file() and (base / "claude.json").exists() is False
