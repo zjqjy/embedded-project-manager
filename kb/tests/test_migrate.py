@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import os
 import shutil
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 
@@ -67,22 +67,61 @@ def test_domains_filled_and_body_untouched(plain_vault: Path, monkeypatch):
     monkeypatch.setenv("KB_EMSTATE", "nowhere/emstate.py")
     v = plain_vault
     old = make_card(v / "10_嵌入式" / "a.md", "status: 快捕\ncreated: 2025-01-01", "正文第一段。")
-    make_card(v / "20_自控" / "b.md", "status: 待确认", "正文第二段。")
+    make_card(v / "20_自媒体" / "b.md", "status: 待确认", "正文第二段。")
     make_card(v / "笔记" / "c.md", "status: 快捕", "推不出来的那篇。")
-    config.init(v, index_dirs=["10_嵌入式", "20_自控", "笔记", "08_快捕"])
+    make_card(v / "10_嵌入式" / "esp32" / "d.md", "status: 快捕", "子目录里那张。")
+    config.init(v, index_dirs=["10_嵌入式", "20_自媒体", "笔记", "08_快捕"])
 
     code, out, _ = run(v, "migrate", "--domains", "--apply")
     assert code == 0, out
     text_a = (v / "10_嵌入式" / "a.md").read_text(encoding="utf-8")
     assert "domain: 嵌入式" in text_a
-    assert "domain: 自控" in (v / "20_自控" / "b.md").read_text(encoding="utf-8")
+    assert "domain: 自媒体" in (v / "20_自媒体" / "b.md").read_text(encoding="utf-8")
     # 正文逐字未变
     assert text_a.endswith(old[old.index("---\n# 标题"):])
-    assert "正文第一段。" in text_a and "正文第二段。" in (v / "20_自控" / "b.md").read_text(encoding="utf-8")
-    # 推断不出的留空并被报告
+    assert "正文第一段。" in text_a and "正文第二段。" in (v / "20_自媒体" / "b.md").read_text(encoding="utf-8")
+    # 子目录里的卡和一级目录下的推出来的一样
+    assert "domain: 嵌入式" in (v / "10_嵌入式" / "esp32" / "d.md").read_text(encoding="utf-8")
+    # 白名单外的留空并被报告
     text_c = (v / "笔记" / "c.md").read_text(encoding="utf-8")
     assert "domain" not in text_c
-    assert "笔记/c.md" in out
+    assert "笔记/c.md" in out and "目录名不是知识领域" in out
+
+
+def test_domains_whitelist_real_layout(plain_vault: Path):
+    """按真实 vault 的目录名建卡：只有白名单目录下的被填，其余留空报告，正文一个字不动。"""
+    v = plain_vault
+    cases = {
+        "08_快捕/a.md": None,
+        "30_方法论/b.md": "方法论",
+        "10_嵌入式/c.md": "嵌入式",
+        "10_嵌入式/esp32/d.md": "嵌入式",
+        "01_日记/e.md": None,
+        "公司知识库/f.md": None,
+    }
+    originals = {}
+    for rel, _ in cases.items():
+        originals[rel] = make_card(v / rel, "status: 快捕", f"{rel} 的正文。")
+    config.init(v, index_dirs=[PurePosixPath(rel).parts[0] for rel in cases])
+
+    code, out, _ = run(v, "migrate", "--domains", "--apply")
+    assert code == 0, out
+
+    for rel, expect in cases.items():
+        path = v / rel
+        text = path.read_text(encoding="utf-8")
+        # 正文逐字未变（去掉可能新塞进前言的 domain 行之后，其余与原文一致）
+        body = text[text.index("---\n# 标题"):]
+        assert body == originals[rel][originals[rel].index("---\n# 标题"):], rel
+        if expect is None:
+            assert "domain:" not in text, rel
+            assert rel in out and "目录名不是知识领域" in out
+        else:
+            assert f"domain: {expect}" in text, rel
+            assert f"补：{rel}" in out
+    # 08_快捕 等绝不误填
+    filled_names = [line for line in out.splitlines() if "补：" in line]
+    assert all("08_快捕" not in ln and "01_日记" not in ln and "公司知识库" not in ln for ln in filled_names)
 
 
 def test_domains_dry_run_writes_nothing(plain_vault: Path, monkeypatch):

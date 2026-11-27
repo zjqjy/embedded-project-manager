@@ -114,19 +114,30 @@ def backup_files(files: list[Path], backup_root: Path, vault: Path) -> int:
 
 # ---------------------------------------------------------------- (a) 补 domain
 
-def infer_domain(rel: str) -> str:
-    """从 vault 内相对路径的一级目录名推断领域：「10_嵌入式」→「嵌入式」。
+# 领域白名单：一级目录名（去掉开头的数字和分隔符后）恰好等于其中之一，才算推得出领域。
+# 之所以是白名单而不是「去掉数字后还剩字就算」，是因为 vault 的一级目录大多表示卡的来源或体裁
+# （08_快捕 是快捕区、01_日记 是日记、07_模板 是模板），不是知识领域。用错的值填满 domain
+# 比留空更有害：「--domain 快捕」会筛出一堆互不相关的卡，而真想按「嵌入式」筛反而一张都没有。
+# 所以只认这几个明确的知识领域，其余一律留空并报告，由人决定。
+DOMAIN_WHITELIST = frozenset({"嵌入式", "自媒体", "项目", "运维", "方法论"})
 
-    一级目录去掉开头的数字和分隔符之后还剩字，才算推得出来；其余返回空串。
+# 去掉开头数字和分隔符：「10_嵌入式」→「嵌入式」。
+_TOP_DIR_STRIP_RE = re.compile(r"^\d+\s*[_\-、.．]?\s*")
+
+
+def infer_domain(rel: str) -> str:
+    """从卡片在 vault 内的相对路径推断领域：「10_嵌入式/a.md」→「嵌入式」。
+
+    rel 必须是卡片的相对路径（含文件名，与调用处 path.relative_to(vault) 一致），
+    不能只给目录路径。看一级目录名：去掉开头的数字和分隔符后必须恰好等于白名单
+    之一才算推得出；卡片在一级目录下还是在子目录下，结果一样（只看一级）。
+    其余返回空串。
     """
     parts = PurePosixPath(rel.replace("\\", "/")).parts
-    if len(parts) < 2:
+    if not parts:
         return ""
-    top = parts[0]
-    m = re.match(r"^(\d+)\s*[_\-、.．]?\s*(.+)$", top)
-    if not m:
-        return ""
-    return m.group(2).strip(" -_.、")
+    top = _TOP_DIR_STRIP_RE.sub("", parts[0], count=1).strip(" -_.、")
+    return top if top in DOMAIN_WHITELIST else ""
 
 
 _FRONT_SPLIT = re.compile(r"\A(\ufeff?---[ \t]*\r?\n)(.*?)(\r?\n---[ \t]*(?:\r?\n|\Z))", re.S)
@@ -173,7 +184,7 @@ def fill_domains(vault: Path, cfg: config.Config, backup_root: Path | None, appl
             domain = infer_domain(str(path.relative_to(vault)))
             rel = path.relative_to(vault).as_posix()
             if not domain:
-                blank.append({"path": rel, "reason": "一级目录名推断不出领域"})
+                blank.append({"path": rel, "reason": "目录名不是知识领域"})
                 continue
             if apply:
                 if backup_root is not None:
