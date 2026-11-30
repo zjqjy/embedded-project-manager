@@ -1,0 +1,17 @@
+{
+  "feature": "S24-canvas-core-eval",
+  "grade": "std",
+  "stage": "verified",
+  "substep": "S24-E",
+  "discussion_id": "20261130-canvas-core-eval",
+  "phases": {
+    "clarify": "completed",
+    "brainstorm": "completed",
+    "milestones": "completed",
+    "writeback": "completed",
+    "verify": "completed"
+  },
+  "substeps": ["A", "B", "C", "D", "E"],
+  "done": ["A", "B", "C", "D", "E"],
+  "updated": "2026-11-30"
+}
