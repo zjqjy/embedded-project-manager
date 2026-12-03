@@ -1,0 +1,20 @@
+{
+  "name": "EM 账本工作流",
+  "description": "把 EM 项目账本搬到画布上：只读项目卡/步骤卡投影，AI 按 /em 剧本评审与推进（不重造流程逻辑）",
+  "brand": {
+    "name": "EM",
+    "sub": "项目账本工作台"
+  },
+  "elements": [
+    { "kind": "em_project", "label": "EM 项目卡", "description": "选一个含 .em/state.md 的项目目录，挂只读聚合卡（步骤索引/当前步骤/阻塞/最近决策）" },
+    { "kind": "em_step", "label": "EM 步骤卡", "description": "从项目卡下钻单个 S<N> 步骤（名称/状态/所在目录）" }
+  ],
+  "capabilities": [
+    { "name": "账本投影", "id": "ledger-projection", "description": "EM 项目/步骤只读映射卡（活取账本，不落快照）", "skill": "/em" },
+    { "name": "评审与推进", "id": "em-review", "description": "按 EM 规程跑 HVR 评审、verify 收账、state.md 瘦身", "skill": "/em" }
+  ],
+  "playbook": { "skill": "em" },
+  "theme": {
+    "--db-accent": "#34c77b"
+  }
+}
